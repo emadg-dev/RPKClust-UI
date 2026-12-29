@@ -3,13 +3,18 @@ API runner for web frontend integration.
 Takes input trace or dataset name and returns complete JSON serialization.
 """
 
+from __future__ import annotations
+
 import sys
+import csv
 import json
 import os
 import time
 from typing import List, Dict
 from rpkclust.config import Config
 from rpkclust.io.loader import load_hex_lines, load_pcap, load_csv
+from rpkclust.io.sessions import pair_messages
+from rpkclust.io.uploads import load_upload
 from rpkclust.model import Trace
 from rpkclust.pipeline import run_pipeline
 from rpkclust.eval.ground_truth import (
@@ -109,17 +114,15 @@ def _message_dicts(trace, pipeline_res) -> List[dict]:
         })
     return out
 
-def _load_trace_input(input_spec: dict, config: Config):
+def _load_trace_input(input_spec: dict, config: Config) -> tuple[Trace, dict]:
     """
-    Shared loader for pipeline_trace / message_trace. Uses the same
-    loading and cleaning helpers as run_benchmark_on_pcap / run_dataset
-    so the message set equals what the Results tab evaluates.
-    Returns (trace, meta).
+    Load the same cleaned, limited trace for the overview and byte inspector.
+    Rebuild pairs after reindexing so every partner belongs to that trace.
     """
     kind = input_spec.get("kind", "dataset")
     if kind == "custom":
         text = input_spec.get("text", "")
-        trace = load_hex_lines(text, config)
+        trace = load_hex_lines(text, config, literal=True)
         meta = {
             "source_id": "custom",
             "dataset_id": "custom",
@@ -133,30 +136,54 @@ def _load_trace_input(input_spec: dict, config: Config):
         }
         return trace, meta
 
-    source_id = input_spec.get("source_id", "netplier")
-    dataset_id = input_spec.get("dataset_id", "modbus")
     max_messages = input_spec.get("max_messages", 100)
-    d_meta = resolve_dataset(source_id, dataset_id)
-    if d_meta is None or not os.path.exists(d_meta["file"]):
-        raise FileNotFoundError(f"Dataset {source_id}/{dataset_id} not found")
-    path = d_meta["file"]
-    protocol = d_meta["protocol"]
-    raw_trace = load_csv(path, config) if path.endswith(".csv") else load_pcap(path, config)
-    cleaned, dropped, cleaning_info = clean_protocol_messages(
-        raw_trace.messages, protocol, max_messages
-    )
+    if kind == "upload":
+        if type(max_messages) is not int or not 1 <= max_messages <= 1000:
+            raise ValueError("Select a message limit between 1 and 1000.")
+        source_id = "upload"
+        dataset_id = input_spec.get("format")
+        path = None
+        protocol = input_spec.get("protocol") or ""
+        if protocol and protocol not in PROTOCOL_TRUE_KEYWORDS:
+            raise ValueError("Unknown protocol for label extraction.")
+        d_meta = {"true_keyword": PROTOCOL_TRUE_KEYWORDS.get(protocol)}
+        raw_trace, synthetic = load_upload(input_spec, config)
+        if protocol and any(m.label for m in raw_trace.messages):
+            raise ValueError("This input already has labels. Select ‘Use input labels’ to keep them.")
+    elif kind == "dataset":
+        source_id = input_spec.get("source_id", "netplier")
+        dataset_id = input_spec.get("dataset_id", "modbus")
+        d_meta = next((d for d in SOURCES.get(source_id, {}).get("datasets", [])
+                       if d["id"] == dataset_id), None)
+        if d_meta is None or not os.path.exists(d_meta["file"]):
+            raise FileNotFoundError(f"Dataset {source_id}/{dataset_id} not found")
+        path = d_meta["file"]
+        protocol = d_meta["protocol"]
+        synthetic = path.endswith((".txt.input", ".hex", ".csv"))
+        raw_trace = load_csv(path, config) if path.endswith(".csv") else load_pcap(path, config)
+    else:
+        raise ValueError("Unknown trace input.")
+    if protocol:
+        cleaned, dropped, cleaning_info = clean_protocol_messages(
+            raw_trace.messages, protocol, max_messages
+        )
+    else:
+        cleaned, dropped, cleaning_info = raw_trace.messages[:max_messages], 0, {}
+    if not cleaned:
+        raise ValueError("No usable messages. Check the format, TCP/UDP payloads and protocol filter.")
     trace = Trace(
         messages=cleaned,
-        pairs=raw_trace.pairs,
-        capture_range=raw_trace.capture_range,
+        pairs=pair_messages(cleaned),
+        capture_range=(min(m.ts for m in cleaned), max(m.ts for m in cleaned)),
     )
     meta = {
         "source_id": source_id,
         "dataset_id": dataset_id,
-        "protocol": protocol,
+        "protocol": protocol or "custom",
+        "synthetic": synthetic,
         "file": path,
         "true_keyword": d_meta.get("true_keyword"),
-        "expected_B": d_meta.get("expected_B", 0),
+        "expected_B": d_meta.get("expected_B"),
         "dropped_by_cleaning": dropped,
         "cleaning_info": cleaning_info,
         "n_raw": len(raw_trace.messages),
@@ -164,17 +191,32 @@ def _load_trace_input(input_spec: dict, config: Config):
     return trace, meta
 
 
+def _progress(stage: str) -> None:
+    if os.environ.get("RPK_STREAM") == "1":
+        print(json.dumps({"stage": stage}), flush=True)
+
+
 def _cmd_pipeline_trace(data: dict, config: Config) -> dict:
     input_spec = data.get("input", {})
+    _progress("load")
     t_load = time.perf_counter()
     try:
         trace, meta = _load_trace_input(input_spec, config)
-    except FileNotFoundError as e:
+    except (FileNotFoundError, ValueError, csv.Error) as e:
         return {"status": "error", "message": str(e)}
     meta["load_ms"] = round((time.perf_counter() - t_load) * 1000.0, 3)
-    res = run_pipeline(trace, config, capture=True)
+    res = run_pipeline(trace, config, capture=True, progress=_progress)
     capture = res.trace
+    _progress("overview")
+    if data.get("workspace") and capture.errors:
+        stage, problem = next(iter(capture.errors.items()))
+        return {"status": "error", "message": f"{stage} failed. {problem.splitlines()[-1]}"}
     overview = build_overview(capture, meta, config)
+    if data.get("workspace"):
+        overview["meta"]["synthetic"] = meta.get("synthetic", False)
+        overview["messages"] = _message_dicts(trace, res)
+        for stage in overview["stages"]:
+            stage.pop("summary", None)  # Already included under the stage ID.
     overview["status"] = "ok"
     return overview
 
@@ -185,9 +227,15 @@ def _cmd_message_trace(data: dict, config: Config) -> dict:
     t_load = time.perf_counter()
     try:
         trace, meta = _load_trace_input(input_spec, config)
-    except FileNotFoundError as e:
+    except (FileNotFoundError, ValueError, csv.Error) as e:
         return {"status": "error", "message": str(e)}
     meta["load_ms"] = round((time.perf_counter() - t_load) * 1000.0, 3)
+    if input_spec.get("kind") == "upload" or data.get("workspace"):
+        capture = run_pipeline(trace, config, capture=True).trace
+        try:
+            return {**build_message_trace(capture, message_id, config), "status": "ok"}
+        except ValueError as e:
+            return {"status": "error", "message": str(e)}
     # Optional on-disk capture cache (never required for correctness)
     cache_key = capture_cache_key(input_spec, config, meta)
     capture = load_cached_capture(cache_key)
@@ -205,10 +253,17 @@ def _cmd_message_trace(data: dict, config: Config) -> dict:
 
 def process_request(data: dict) -> dict:
     cmd = data.get("cmd", "run")
-    config = Config.from_dict(data.get("config", {}))
+    options = data.get("config", {})
+    if data.get("workspace"):
+        # JS serializes integral floats as ints. Keep the same fingerprint as
+        # the Python defaults for semantically identical configurations.
+        defaults = Config().to_dict()
+        options = {k: v for k, v in options.items() if k in defaults and v != defaults[k]}
+    config = Config.from_dict(options)
 
     if cmd in ("get_sources", "list_sources"):
-        return {"status": "ok", "catalog": get_catalog()}
+        return {"status": "ok", "catalog": get_catalog(), "defaults": Config().to_dict(),
+                "protocols": sorted(PROTOCOL_TRUE_KEYWORDS)}
 
     elif cmd == "benchmark_all":
         source_id = data.get("source_id", "all")
@@ -343,7 +398,7 @@ def process_request(data: dict) -> dict:
 
     elif cmd == "run_custom":
         raw_text = data.get("text", "")
-        trace = load_hex_lines(raw_text, config)
+        trace = load_hex_lines(raw_text, config, literal=True)
         pipeline_res = run_pipeline(trace, config)
 
         sample_msgs = _message_dicts(trace, pipeline_res)[:60]

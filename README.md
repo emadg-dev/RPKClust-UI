@@ -16,7 +16,7 @@ RPKClust infers keyword fields from binary protocol messages through a multi-sta
 4. **Message Clustering** — groups protocol messages by inferred keyword values.
 5. **Evaluation** — computes Homogeneity, Completeness, and V-measure against ground truth.
 
-The UI provides an interactive dashboard for exploring benchmarks across 2 data sources (14 datasets) covering 7 supported protocols, with hyperparameter tuning controls.
+The dashboard opens one Modbus sample and lets you explore messages, pairs, candidate rankings, cluster quality and stage timings. It supports the NetPlier, ICS Real and BinaryInferno collections as well as file uploads and pasted hex. See the [Persian dashboard guide](docs/dashboard-v2-fa.md).
 
 ## Tech Stack
 
@@ -25,8 +25,6 @@ The UI provides an interactive dashboard for exploring benchmarks across 2 data 
 | Backend | Python >=3.10, numpy, scipy, scikit-learn, scapy |
 | Frontend | React 19, TypeScript, Vite 8, Tailwind CSS 4 |
 | Icons | lucide-react |
-| Animations | motion (Framer Motion) |
-| AI | @google/genai (Gemini) |
 
 ## Project Structure
 
@@ -34,6 +32,8 @@ The UI provides an interactive dashboard for exploring benchmarks across 2 data 
 ├── src/                        # React/TypeScript frontend
 │   ├── main.tsx                # React entry point
 │   ├── App.tsx                 # Main application UI
+│   ├── components/             # Overview, explorers, benchmarks and dialogs
+│   ├── workspace.ts            # Run state types, streaming client and exports
 │   └── index.css               # Tailwind CSS entry
 ├── rpkclust/                   # Python backend package
 │   ├── model.py                # Core dataclasses
@@ -51,9 +51,10 @@ The UI provides an interactive dashboard for exploring benchmarks across 2 data 
 │   ├── cli.py                  # CLI commands
 │   └── api_runner.py           # JSON stdin/stdout API for frontend
 ├── tests/                      # Pytest test suite
-├── data/                       # PCAP datasets (2 sources)
+├── data/                       # Bundled datasets (3 sources)
 │   ├── netplier/              #   7 NetPlier benchmark PCAPs
-│   └── icsreal/               #   7 Real ICS traffic PCAPs
+│   ├── icsreal/               #   7 ICS Real PCAPs
+│   └── binaryinferno/         #   24 hex traces across three sizes
 ├── docs/
 │   └── DECISIONS.md            # Design decisions (D-01 through D-B3)
 ├── ASSUMPTIONS.md              # Mathematical assumptions & defaults
@@ -101,7 +102,11 @@ npm run build      # Production build
 npm run preview    # Preview production build
 ```
 
-The Vite dev server includes a custom API middleware that bridges the React frontend to the Python backend via `POST /api/run`.
+Both the Vite dev and preview servers provide `POST /api/run`. A static copy of `dist/` also needs this endpoint. Set `PYTHON_CMD` to an interpreter path if the server cannot find your Python environment.
+
+Use **Import** for PCAP, PCAPNG, hex text or CSV files up to 16 MiB. For CSV supply `direction,hex` and an optional `type` column. A direction of 0 means client and 1 means server with default settings. The limit applies after cleaning. **Export** downloads JSON reports, reusable settings and CSV tables. Enable payloads explicitly to re-import a message CSV.
+
+**Benchmarks** runs the selected datasets sequentially. Stop keeps completed rows available for download. The dashboard requests newline-delimited progress events with `Accept: application/x-ndjson`. Other clients continue to receive a single JSON response.
 
 ### API Mode
 
@@ -115,14 +120,13 @@ echo '{"cmd":"get_sources"}' | python -m rpkclust.api_runner
 pytest tests/
 ```
 
-22 tests across 7 test files covering boundary detection, candidate generation, all 8 semantic detectors, end-to-end pipeline, config serialization, and both inference stages.
+Run `python -m pytest tests/test_dashboard.py` for upload, labeling, pairing, message limits and trace API checks.
 
 ## Environment Variables
 
 | Variable | Purpose |
 |---|---|
-| `GEMINI_API_KEY` | Gemini AI API key (injected by AI Studio) |
-| `APP_URL` | Hosted URL for self-referential links |
+| `PYTHON_CMD` | Optional path to the Python executable |
 | `DISABLE_HMR` | Set to `true` to disable Hot Module Replacement |
 
 See `.env.example` for the template.

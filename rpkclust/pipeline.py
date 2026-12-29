@@ -8,7 +8,7 @@ import time
 import os
 import json
 import traceback
-from typing import List, Optional, Dict, Any, Tuple
+from typing import List, Optional, Dict, Any, Tuple, Callable
 from rpkclust.detectors.registry import BOUNDARY_RULES
 from rpkclust.model import Message, Pair, Trace, BoundaryResult, Candidate, KeywordResult, Result, PipelineCapture
 from rpkclust.config import Config
@@ -27,7 +27,8 @@ def run_pipeline(
     trace_or_messages: Any,
     config: Optional[Config] = None,
     output_dir: Optional[str] = None,
-    capture: bool = False
+    capture: bool = False,
+    progress: Optional[Callable[[str], None]] = None,
 ) -> Result:
     """
     Run the full RPKClust protocol reverse engineering pipeline.
@@ -63,6 +64,8 @@ def run_pipeline(
     def run_stage(stage_id: str, fn, *args, **kwargs):
         """Run one pipeline stage. With capture=False exceptions propagate
         unchanged; with capture=True they are recorded and None is returned."""
+        if progress is not None:
+            progress(stage_id)
         ts = time.perf_counter()
         try:
             res = fn(*args, **kwargs)

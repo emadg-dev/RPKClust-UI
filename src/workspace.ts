@@ -1,0 +1,216 @@
+import type { MessageSummary, PipelineTraceResponse, SourceMeta, DatasetMeta } from './types';
+
+export type Config = Record<string, number | boolean | string | number[] | string[] | null>;
+
+export interface Catalog {
+  catalog: Record<string, SourceMeta>;
+  defaults: Config;
+  protocols: string[];
+}
+
+interface DatasetInput {
+  kind: 'dataset';
+  source_id: string;
+  dataset_id: string;
+}
+interface UploadInput {
+  kind: 'upload';
+  format: 'hex' | 'pcap' | 'csv';
+  protocol: string;
+  text?: string;
+  base64?: string;
+}
+export interface Source {
+  title: string;
+  group: string;
+  file: string;
+  input: DatasetInput | UploadInput;
+}
+export interface Plan {
+  source: Source;
+  limit: number;
+  config: Config;
+}
+export interface Run extends PipelineTraceResponse {
+  plan: Plan;
+  date: string;
+}
+export interface Group {
+  name: string;
+  direction: string;
+  count: number;
+  labeled: number;
+  label?: string;
+  purity?: number;
+}
+export interface Summary {
+  source: string;
+  dataset: string;
+  limit: number;
+  messages: number;
+  labeled: number;
+  clusters: number;
+  boundary: number;
+  c2s: string;
+  s2c: string;
+  homogeneity: number | null;
+  completeness: number | null;
+  v_measure: number | null;
+  stage_ms: number;
+  config: string;
+}
+export type Detail = 'load' | 'boundary' | 'ranking' | 'metrics' | 'pipeline' | 'traffic';
+
+export const stages: Record<string, string> = {
+  start: 'Starting Python',
+  load: 'Loading messages',
+  boundary: 'Detecting boundary',
+  tagging: 'Tagging bytes',
+  candidates: 'Generating candidates',
+  stage1: 'Scoring candidates',
+  stage2: 'Inferring keywords',
+  cluster: 'Clustering messages',
+  metrics: 'Evaluating clusters',
+  overview: 'Checking results',
+};
+
+export function dataset(source: SourceMeta, data: DatasetMeta): Source {
+  return {
+    title: data.name,
+    group: source.short_name,
+    file: data.file.split('/').pop()!,
+    input: { kind: 'dataset', source_id: source.id, dataset_id: data.id },
+  };
+}
+
+export function requestFor(plan: Plan) {
+  return { workspace: true, input: { ...plan.source.input, max_messages: plan.limit }, config: plan.config };
+}
+
+export async function api<T>(
+  body: object,
+  signal: AbortSignal,
+  progress?: (stage: string) => void,
+): Promise<T> {
+  const response = await fetch('/api/run', {
+    method: 'POST',
+    signal,
+    body: JSON.stringify(body),
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: progress ? 'application/x-ndjson' : 'application/json',
+    },
+  });
+  const reader = response.body?.pipeThrough(new TextDecoderStream()).getReader();
+  if (!reader) throw Error('Empty API response.');
+  let pending = '';
+  while (true) {
+    const { value, done } = await reader.read();
+    pending += value ?? '';
+    const lines = pending.split('\n');
+    pending = done ? '' : lines.pop()!;
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      let event;
+      try {
+        event = JSON.parse(line);
+      } catch {
+        throw Error('Unexpected API response. Run the Vite server with the Python backend.');
+      }
+      if (!response.ok || event.status === 'error') throw Error(event.message || 'Analysis failed.');
+      if (event.stage) progress?.(stages[event.stage] ?? event.stage);
+      else if (event.status === 'ok') return event as T;
+    }
+    if (done) throw Error('The runner stopped before returning a result.');
+  }
+}
+
+export async function analyze(
+  plan: Plan,
+  signal: AbortSignal,
+  progress: (stage: string) => void,
+): Promise<Run> {
+  const result = await api<PipelineTraceResponse>(
+    { cmd: 'pipeline_trace', ...requestFor(plan) },
+    signal,
+    progress,
+  );
+  return { ...result, plan, date: new Date().toISOString() };
+}
+
+export const percent = (n?: number | null) => (n == null ? '—' : `${(100 * n).toFixed(1)}%`);
+export const duration = (n: number) =>
+  n >= 1000 ? `${(n / 1000).toFixed(2)} s` : n > 0 && n < 0.1 ? '<0.1 ms' : `${Number(n.toFixed(1))} ms`;
+export const number = (n: number) => n.toLocaleString('en-US');
+export const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+export const labeled = (run: Run) => run.messages.filter((m) => m.label != null).length;
+export const total = (run: Run) => run.stages.reduce((s, item) => s + item.ms, 0);
+export const winner = (run: Run, dir: string) =>
+  run.load.per_direction[dir] ? run.stage2[dir]?.rows[0] : undefined;
+export const field = (row?: { offset: number; length: number } | null) =>
+  row ? `${row.offset} / ${row.length} B` : '—';
+
+export function groups(run: Run): Group[] {
+  const metrics = new Map(run.metrics.per_cluster.map((c) => [c.cluster, c]));
+  const map = new Map<string, Group>();
+  for (const msg of run.messages) {
+    const name = msg.cluster;
+    const metric = metrics.get(name);
+    if (!map.has(name))
+      map.set(name, {
+        name,
+        direction: msg.direction,
+        count: 0,
+        labeled: metric?.size ?? 0,
+        label: metric?.top_label ?? undefined,
+        purity: metric?.purity,
+      });
+    map.get(name)!.count++;
+  }
+  return [...map.values()].sort((a, b) => b.count - a.count);
+}
+
+export function summary(run: Run): Summary {
+  const { homogeneity, completeness, v_measure } = run.metrics;
+  return {
+    source: run.plan.source.group,
+    dataset: run.plan.source.title,
+    limit: run.plan.limit,
+    messages: run.messages.length,
+    labeled: labeled(run),
+    clusters: groups(run).length,
+    boundary: run.boundary.B,
+    c2s: field(winner(run, 'c2s')),
+    s2c: field(winner(run, 's2c')),
+    homogeneity,
+    completeness,
+    v_measure,
+    stage_ms: Number(total(run).toFixed(3)),
+    config: run.meta.config_fingerprint,
+  };
+}
+
+export function download(name: string, value: string, mime = 'application/json') {
+  const url = URL.createObjectURL(new Blob([value], { type: mime + ';charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function csv<T extends object>(name: string, rows: T[]) {
+  if (!rows.length) return;
+  const keys = Object.keys(rows[0]) as (keyof T)[];
+  const quote = (v: unknown) => {
+    const s = String(v ?? '');
+    const safe = typeof v === 'string' && /^\s*[=+@-]/.test(s) ? "'" + s : s;
+    return '"' + safe.replaceAll('"', '""') + '"';
+  };
+  const lines = [keys.map(quote).join(','), ...rows.map((row) => keys.map((k) => quote(row[k])).join(','))];
+  download(name + '.csv', '\uFEFF' + lines.join('\r\n'), 'text/csv');
+}
+
+export function messageRow({ direction, label, hex, ...rest }: MessageSummary) {
+  return { direction: direction === 'c2s' ? 0 : 1, type: label, hex, ...rest };
+}

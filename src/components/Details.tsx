@@ -1,0 +1,332 @@
+import { useState } from 'react';
+import { ChevronRight } from 'lucide-react';
+import {
+  duration,
+  field,
+  labeled,
+  number,
+  percent,
+  total,
+  winner,
+  type Detail,
+  type Run,
+} from '../workspace';
+import { Alert, button, Dialog, Direction, Facts, Grid, link } from './ui';
+
+const titles: Record<Detail, string> = {
+  load: 'Input & preprocessing',
+  boundary: 'Boundary & tagging',
+  ranking: 'Candidate rankings',
+  metrics: 'Cluster quality',
+  pipeline: 'Pipeline diagnostics',
+  traffic: 'Traffic volume',
+};
+
+function Ranking({ run }: { run: Run }) {
+  const directions = Object.keys(run.load.per_direction);
+  const [dir, setDir] = useState(directions[0]);
+  const first = run.stage1[dir];
+  const second = run.stage2[dir];
+  const top = winner(run, dir);
+  return (
+    <>
+      <div className="flex flex-wrap gap-2">
+        {directions.map((d) => (
+          <button
+            key={d}
+            className={`${button} aria-pressed:border-mint`}
+            aria-pressed={dir === d}
+            onClick={() => setDir(d)}
+          >
+            <Direction dir={d} />
+          </button>
+        ))}
+      </div>
+      {!top && <Alert>No ranked keyword for this direction. The engine may assign fallback clusters.</Alert>}
+      <Facts
+        items={{
+          'Inferred offset / size': field(top),
+          'Reference offset / size': field(run.meta.true_keyword),
+          'Reference in pool':
+            run.candidates.true_in_pool == null ? '—' : run.candidates.true_in_pool ? 'Yes' : 'No',
+          'FOR / NFOR candidates': `${run.candidates.for_count} / ${run.candidates.nfor_count}`,
+        }}
+      />
+      <h2>Stage 2 · Final ranking</h2>
+      <Grid headers={['Rank', 'Field', 'Region', 'Stage 1', 'P(bit)', 'P(offset)', 'Posterior']}>
+        {second?.rows.map((r) => (
+          <tr key={r.rank} className={r.rank === 1 ? 'text-mint' : ''}>
+            <td>{r.rank}</td>
+            <td>
+              {field(r)}
+              {r.is_true && ' · ref'}
+            </td>
+            <td>{r.region}</td>
+            <td>#{r.stage1_rank}</td>
+            <td>{percent(r.p_bit)}</td>
+            <td>{percent(r.p_offset)}</td>
+            <td>{percent(r.posterior)}</td>
+          </tr>
+        ))}
+      </Grid>
+      <p className="text-xs leading-5 text-muted">
+        Offsets start at zero. Reference matches check offset and length only. TLV positions describe observed
+        fields and can vary across messages. Posterior is a model score. Use cluster quality to check against
+        labels.
+      </p>
+      <div className="divide-y divide-edge">
+        <details>
+          <summary>Stage 1 · Clustering constraints</summary>
+          <Grid headers={['Rank', 'Field', 'Groups', 'P(m)', 'P(r)', 'P(s)', 'P(d)', 'P(f)']}>
+            {first?.rows.map((r) => (
+              <tr key={r.rank}>
+                <td>{r.rank}</td>
+                <td>
+                  {field(r)}
+                  {r.is_true && ' · ref'}
+                </td>
+                <td>{r.n_clusters}</td>
+                {[r.p_m, r.p_r, r.p_s, r.p_d, r.p_f].map((p, i) => (
+                  <td key={i}>{percent(p)}</td>
+                ))}
+              </tr>
+            ))}
+          </Grid>
+        </details>
+        <details>
+          <summary>Candidate pool · {run.candidates.pool.length}</summary>
+          <Grid headers={['Field', 'Region', 'Method', 'Type', 'Distinct']}>
+            {run.candidates.pool.map((r, i) => (
+              <tr key={i}>
+                <td>{field(r)}</td>
+                <td>{r.region}</td>
+                <td>{r.kind}</td>
+                <td>{r.tlv_type ?? '—'}</td>
+                <td>{r.distinct}</td>
+              </tr>
+            ))}
+          </Grid>
+        </details>
+        {top && (
+          <details>
+            <summary>Bit use for the winning field</summary>
+            <Facts items={{ MSB: top.bits.msb, D: top.bits.D, 'D max': top.bits.D_max }} />
+            <Grid headers={['Index', 'q(k)', 'p(k)']}>
+              {top.bits.q_k.map((q, i) => (
+                <tr key={i}>
+                  <td>{i}</td>
+                  <td>{percent(q)}</td>
+                  <td>{percent(top.bits.p_k[i])}</td>
+                </tr>
+              ))}
+            </Grid>
+          </details>
+        )}
+      </div>
+    </>
+  );
+}
+
+export function Details({
+  detail,
+  run,
+  close,
+  show,
+  messages,
+  clusters,
+}: {
+  detail: Detail;
+  run: Run;
+  close: () => void;
+  show: (d: Detail) => void;
+  messages: () => void;
+  clusters: () => void;
+}) {
+  const { load, meta, boundary, tagging, metrics, candidates, plan } = run;
+  const pairs = run.messages.filter((m) => m.paired_id != null).length / 2;
+  const directions = Object.entries(load.per_direction);
+  const related: Record<string, Detail> = {
+    load: 'load',
+    boundary: 'boundary',
+    tagging: 'boundary',
+    candidates: 'ranking',
+    stage1: 'ranking',
+    stage2: 'ranking',
+    metrics: 'metrics',
+  };
+  return (
+    <Dialog key={detail} title={titles[detail]} onClose={close} wide>
+      {detail === 'load' && (
+        <>
+          <Facts
+            items={{
+              Source: plan.source.group,
+              File: meta.file ?? plan.source.file,
+              'Parsed payloads': number(load.n_raw),
+              'Removed by cleaning': load.dropped_by_cleaning,
+              'Modbus payloads shortened': load.cleaning_info.modbus_truncated ?? 0,
+              'Excluded by limit': load.n_raw - load.dropped_by_cleaning - meta.n_messages,
+              'Analyzed / requested': `${meta.n_messages} / ${plan.limit}`,
+              Sessions: load.sessions,
+              'Request–response pairs': pairs,
+              'Paired messages': percent(load.paired_ratio),
+              'Direction mode': String(plan.config.direction_mode),
+              'Labeled messages': labeled(run),
+            }}
+          />
+          {meta.synthetic && (
+            <Alert>
+              Some or all endpoints and times are synthetic. Session and pair metrics can reflect the order of
+              the input.
+            </Alert>
+          )}
+          <button className={link} onClick={messages}>
+            Inspect messages <ChevronRight size={14} />
+          </button>
+        </>
+      )}
+      {detail === 'traffic' && (
+        <>
+          <p className="leading-6 text-muted">
+            Each bar sums payload bytes across consecutive message IDs. The last bar may have fewer messages.
+          </p>
+          <Grid headers={['Direction', 'Messages', 'Total', 'Min', 'Median', 'Max']}>
+            {directions.map(([dir, d]) => (
+              <tr key={dir}>
+                <td>
+                  <Direction dir={dir} />
+                </td>
+                <td>{d.n}</td>
+                <td>
+                  {number(run.messages.reduce((s, m) => s + (m.direction === dir ? m.length : 0), 0))} B
+                </td>
+                <td>{d.min} B</td>
+                <td>{d.median} B</td>
+                <td>{d.max} B</td>
+              </tr>
+            ))}
+          </Grid>
+          <button className={link} onClick={messages}>
+            Inspect messages <ChevronRight size={14} />
+          </button>
+        </>
+      )}
+      {detail === 'boundary' && (
+        <>
+          <Facts
+            items={{
+              'First NFOR offset': boundary.B,
+              'Shortest message': boundary.min_len + ' B',
+              'Catalog boundary': boundary.true_B,
+              'Semantic tags': tagging.n_hits,
+              'Eligible offsets': candidates.S.join(', ') || 'None',
+              'Rescued offsets': candidates.rescued.join(', ') || 'None',
+            }}
+          />
+          <p className="text-muted">
+            The fixed-offset region (FOR) ends immediately before byte {boundary.B}. The table shows detector
+            hits and overlapping tags at each starting offset.
+          </p>
+          <Grid headers={['Offset', 'Width', 'Boundary rule', 'Tags']}>
+            {boundary.hits.map((h, i) => (
+              <tr key={i}>
+                <td>{h.offset}</td>
+                <td>{h.length} B</td>
+                <td>{h.rule}</td>
+                <td>{tagging.by_byte[h.offset]?.join(', ') || '—'}</td>
+              </tr>
+            ))}
+          </Grid>
+          <button className={link} onClick={() => show('ranking')}>
+            View candidate pool <ChevronRight size={14} />
+          </button>
+        </>
+      )}
+      {detail === 'metrics' && (
+        <>
+          <Facts
+            items={{
+              'Ground truth':
+                meta.protocol === 'custom'
+                  ? 'Input labels'
+                  : meta.protocol.toUpperCase() + ' extraction rules',
+              'Reference field': meta.true_keyword?.name,
+              'Labeled / analyzed': `${labeled(run)} / ${meta.n_messages}`,
+              Homogeneity: percent(metrics.homogeneity),
+              Completeness: percent(metrics.completeness),
+              'V-measure': percent(metrics.v_measure),
+            }}
+          />
+          <p className="leading-6 text-muted">
+            Scores use only labeled messages. Each class combines direction and label. Homogeneity measures
+            whether a cluster contains one class. Completeness measures whether a class stays in one cluster.
+            V-measure is their harmonic mean.
+          </p>
+          {meta.protocol !== 'custom' && (
+            <Alert>
+              Protocol rules derive labels from message bytes. Reference offsets come from metadata and can
+              vary with framing or protocol version.
+            </Alert>
+          )}
+          {metrics.available && (
+            <>
+              <h2>Most frequent cluster and label pairs</h2>
+              <Grid headers={['Cluster', 'Class', 'Messages']}>
+                {metrics.confusion.map((r, i) => (
+                  <tr key={i}>
+                    <td>{r.cluster}</td>
+                    <td>{r.label}</td>
+                    <td>{r.count}</td>
+                  </tr>
+                ))}
+              </Grid>
+            </>
+          )}
+        </>
+      )}
+      {detail === 'ranking' && <Ranking run={run} />}
+      {detail === 'pipeline' && (
+        <>
+          <p className="text-muted">
+            Stages took {duration(total(run))} in total. This excludes Python startup, diagnostic checks and
+            transfer time.
+          </p>
+          <div className="divide-y divide-edge">
+            {run.stages.map((s) => (
+              <button
+                key={s.id}
+                onClick={() => (related[s.id] ? show(related[s.id]) : clusters())}
+                className="flex w-full items-center gap-3 py-3 text-left hover:bg-raised"
+              >
+                <span
+                  className={`w-10 text-xs uppercase ${s.status === 'ok' ? 'text-mint' : 'text-amber-300'}`}
+                >
+                  {s.status}
+                </span>
+                <span className="flex-1">{s.name}</span>
+                <span className="hidden text-xs text-muted sm:inline">{s.headline}</span>
+                <span className="w-20 text-right">{duration(s.ms)}</span>
+                <ChevronRight size={15} />
+              </button>
+            ))}
+          </div>
+          <h2>Diagnostics</h2>
+          {!run.consistency.ok && (
+            <Alert>Recomputed scores differ. Review the consistency section in the JSON report.</Alert>
+          )}
+          <ul className="space-y-2 text-[13px] leading-5 text-muted">
+            {run.health.map((h, i) => (
+              <li key={i} className={h.severity === 'info' ? '' : 'text-amber-300'}>
+                {h.text}
+              </li>
+            ))}
+          </ul>
+          <details>
+            <summary>Applied configuration · {meta.config_fingerprint}</summary>
+            <pre className="overflow-auto text-xs text-muted">{JSON.stringify(plan.config, null, 2)}</pre>
+          </details>
+        </>
+      )}
+    </Dialog>
+  );
+}

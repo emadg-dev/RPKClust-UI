@@ -2,17 +2,20 @@
 Data loading module for RPKClust. Supports PCAP/PCAPNG files, hex-lines, and CNN-pre CSV.
 """
 
+from __future__ import annotations
+
+import io
 import os
 import re
 import csv as _csv
 import struct
 import socket
-from typing import List, Tuple, Optional
+from typing import List, Tuple, Optional, Union, Iterator, BinaryIO
 from rpkclust.model import Message, Trace
 from rpkclust.config import Config
 from rpkclust.io.sessions import assign_sessions_and_directions, pair_messages
 
-def load_hex_lines(file_or_content: str, config: Optional[Config] = None) -> Trace:
+def load_hex_lines(file_or_content: str, config: Optional[Config] = None, *, literal: bool = False) -> Trace:
     """
     Load messages from hex-lines format.
     Supports:
@@ -23,7 +26,7 @@ def load_hex_lines(file_or_content: str, config: Optional[Config] = None) -> Tra
         config = Config()
 
     lines = []
-    if os.path.exists(file_or_content):
+    if not literal and os.path.exists(file_or_content):
         with open(file_or_content, "r", encoding="utf-8", errors="ignore") as f:
             lines = [line.strip() for line in f if line.strip() and not line.strip().startswith("#")]
     else:
@@ -48,7 +51,7 @@ def load_hex_lines(file_or_content: str, config: Optional[Config] = None) -> Tra
             dport = 10000
 
         # Check if line contains tabs or commas
-        if "\t" in line or ("," in line and not line.strip().endswith(",")):
+        if "\t" in line or ("," in line and (literal or not line.strip().endswith(","))):
             delim = "\t" if "\t" in line else ","
             parts = [p.strip() for p in line.split(delim)]
             if len(parts) >= 6:
@@ -61,7 +64,7 @@ def load_hex_lines(file_or_content: str, config: Optional[Config] = None) -> Tra
                     dport = int(parts[4])
                     raw_hex = parts[5]
                     if len(parts) >= 7:
-                        label = parts[6]
+                        label = parts[6] or None
                 except ValueError:
                     raw_hex = parts[-1]
             else:
@@ -111,7 +114,7 @@ def load_hex_lines(file_or_content: str, config: Optional[Config] = None) -> Tra
     return Trace(messages=messages, pairs=pairs, capture_range=(t_start, t_end))
 
 
-def load_csv(csv_path: str, config: Optional[Config] = None) -> Trace:
+def load_csv(csv_path: Union[str, bytes], config: Optional[Config] = None, *, strict: bool = False) -> Trace:
     """
     Load messages from a CNN-pre format CSV file.
     Expected columns: direction, type, hex, Full
@@ -129,9 +132,17 @@ def load_csv(csv_path: str, config: Optional[Config] = None) -> Trace:
     messages: List[Message] = []
     cur_time = 1000.0
 
-    with open(csv_path, "r", encoding="utf-8", errors="ignore", newline="") as f:
-        reader = _csv.DictReader(f)
+    stream = (io.StringIO(csv_path.decode("utf-8-sig"), newline="") if isinstance(csv_path, bytes)
+              else open(csv_path, "r", encoding="utf-8", errors="ignore", newline=""))
+    with stream as f:
+        reader = _csv.DictReader(f, strict=strict)
+        if strict and not {"direction", "hex"}.issubset(reader.fieldnames or []):
+            raise ValueError("CSV needs direction and hex columns. The type column is optional.")
         for idx, row in enumerate(reader):
+            if strict:
+                if (None in row or None in row.values() or row["direction"].strip() not in ("0", "1")
+                        or not re.fullmatch(r"(?:[a-fA-F0-9]{2}\s*)+", row["hex"].strip())):
+                    raise ValueError(f"CSV line {reader.line_num} needs direction 0 or 1 and complete hex bytes.")
             direction_raw = row.get("direction", "0").strip()
             hex_str = row.get("hex", "").strip()
             type_tag = row.get("type", "").strip()
@@ -182,18 +193,21 @@ def load_csv(csv_path: str, config: Optional[Config] = None) -> Trace:
     return Trace(messages=messages, pairs=pairs, capture_range=(t_start, t_end))
 
 
-def parse_pcap_packets(pcap_path: str):
+def parse_pcap_packets(pcap_path: Union[str, bytes]) -> Iterator[Tuple[float, str, str, int, int, bytes]]:
     """
     Robust PCAP and PCAPNG parser.
     Yields (ts, src, dst, sport, dport, payload).
     """
-    with open(pcap_path, "rb") as f:
+    def open_capture() -> BinaryIO:
+        return io.BytesIO(pcap_path) if isinstance(pcap_path, bytes) else open(pcap_path, "rb")
+
+    with open_capture() as f:
         magic = f.read(4)
 
     if magic == b"\x0a\x0d\x0d\x0a":
         # PCAPNG file format: pure-Python zero-dependency block parser
         try:
-            with open(pcap_path, "rb") as pf:
+            with open_capture() as pf:
                 data = pf.read()
             pos = 0
             endian = "<"
@@ -233,7 +247,7 @@ def parse_pcap_packets(pcap_path: str):
         # Optional scapy fallback
         try:
             from scapy.utils import PcapNgReader
-            r = PcapNgReader(pcap_path)
+            r = PcapNgReader(io.BytesIO(pcap_path) if isinstance(pcap_path, bytes) else pcap_path)
             while True:
                 try:
                     pkt = r.read_packet()
@@ -253,7 +267,7 @@ def parse_pcap_packets(pcap_path: str):
         return
 
     # Classic libpcap format
-    with open(pcap_path, "rb") as f:
+    with open_capture() as f:
         ghdr = f.read(24)
         if len(ghdr) < 24:
             return
@@ -326,7 +340,7 @@ def _parse_raw_eth_ip(raw_pkt: bytes, link_type: int = 1):
     return None
 
 
-def load_pcap(pcap_path: str, config: Optional[Config] = None) -> Trace:
+def load_pcap(pcap_path: Union[str, bytes], config: Optional[Config] = None) -> Trace:
     """
     Load messages from a PCAP/PCAPNG file or BinaryInferno text format (.txt.input).
     Detects format by file extension and content.
@@ -335,7 +349,7 @@ def load_pcap(pcap_path: str, config: Optional[Config] = None) -> Trace:
         config = Config()
 
     # BinaryInferno text format: one hex message per line
-    if pcap_path.endswith(".txt.input") or pcap_path.endswith(".hex"):
+    if isinstance(pcap_path, str) and pcap_path.endswith((".txt.input", ".hex")):
         return load_hex_lines(pcap_path, config)
 
     # PCAP/PCAPNG format

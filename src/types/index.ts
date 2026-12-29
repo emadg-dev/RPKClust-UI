@@ -1,16 +1,3 @@
-export interface StderrLogEntry {
-  id: string;
-  timestamp: string;
-  command: string;
-  target?: string;
-  source_id?: string;
-  status: 'ok' | 'error' | 'warning';
-  httpCode?: number;
-  durationMs?: number;
-  message?: string;
-  stderr: string;
-}
-
 export interface DatasetMeta {
   id: string;
   name: string;
@@ -39,251 +26,6 @@ export interface SourceMeta {
   datasets: DatasetMeta[];
 }
 
-export interface BenchmarkResult {
-  protocol: string;
-  pcap: string;
-  source_id?: string;
-  source_name?: string;
-  dataset_id?: string;
-  dataset_name?: string;
-  category?: string;
-  total_messages: number;
-  boundary_B: number;
-  min_len: number;
-  candidate_count: number;
-  true_keyword: { offset?: number; length?: number; region?: string; bits?: number[]; name?: string };
-  inferred_keywords: Record<string, { offset: number; length: number; region: string; posterior: number }>;
-  homogeneity: number;
-  completeness: number;
-  v_measure: number;
-  timing_sec: number;
-  error?: string;
-}
-
-export interface Hit {
-  rule: string;
-  offset: number;
-  length: number;
-  info: Record<string, any>;
-}
-
-export interface CandidateItem {
-  region: string;
-  offset: number;
-  length: number;
-  kind: string;
-  type?: string | null;
-}
-
-export interface RankedCandidate {
-  offset: number;
-  length: number;
-  region: string;
-  posterior: number;
-  p_f: number;
-  p_m?: number;
-  p_r?: number;
-  p_s?: number;
-  p_d?: number;
-  p_bit: number;
-  p_offset: number;
-  q_k?: number[];
-  p_k?: number[];
-  msb?: number;
-  D?: number;
-  D_max?: number;
-}
-
-export interface ProtocolDetails {
-  status: string;
-  source_meta?: {
-    source_id?: string;
-    dataset_id?: string;
-    protocol?: string;
-    file?: string;
-    meta?: DatasetMeta;
-  };
-  benchmark?: BenchmarkResult;
-  boundary?: {
-    B: number;
-    min_len: number;
-    hits: Hit[];
-  };
-  candidates?: CandidateItem[];
-  keywords?: Record<string, {
-    offset: number | null;
-    length: number | null;
-    region: string | null;
-    posterior: number;
-    p_bit: number;
-    p_offset: number;
-    p_f: number;
-    ranking: RankedCandidate[];
-  }>;
-  diagnostics?: any;
-  pairs?: Array<{ req_id: number; resp_id: number; dt: number }>;
-  sample_messages?: SampleMessage[];
-}
-
-export interface Hyperparameters {
-  fo_lengths_for_candidates: number[];
-  sparse_ratio: number;
-  stage1_top_k: number;
-  sim_sample_size: number;
-  sim_sample_pairs?: number;
-  pair_min_ratio?: number;
-  pos_for_base: number;
-  pos_for_slope: number;
-  pos_for_floor: number;
-  pos_nfor: number;
-  bituse_endian: string;
-  enabled_detectors: string[];
-  for_exclude_rules?: string[];
-  dmax_mode?: 'max_over_m' | 'm_equals_msb';
-  // Additional config parameters from Python Config
-  candidate_max_distinct_ratio?: number | null;
-  tlv_auto_params?: boolean;
-  tlv_t_len?: number;
-  tlv_l_len?: number;
-  tlv_endian?: string;
-  tlv_t_lens?: number[];
-  tlv_l_lens?: number[];
-  tlv_endians?: string[];
-  tlv_min_repeats?: number;
-  tlv_min_coverage?: number;
-  tlv_min_presence?: number;
-  tlv_max_type_cardinality?: number;
-  const_max_len?: number;
-  seq_match_ratio?: number;
-  timestamp_slack_s?: number;
-  address_corr_threshold?: number;
-  checksum_algorithms?: string[];
-  float_min_distinct?: number;
-  enable_float?: boolean;
-  enable_length?: boolean;
-  boundary_per_direction?: boolean;
-  boundary_require_contiguous?: boolean;
-  boundary_min_msgs?: number;
-  boundary_include_extra_rules?: boolean;
-  stage1_normalize?: boolean;
-  norm_range?: [number, number];
-  struct_mode?: 'length' | 'mafft';
-  predicate_mode?: 'per_cluster' | 'mean';
-  prob_clip?: [number, number] | null;
-  cluster_label_mode?: 'per_direction' | 'global';
-  seed?: number;
-  session_gap_s?: number;
-  direction_mode?: 'port' | 'first_packet' | 'none';
-  max_candidates?: number;
-}
-
-export interface SampleMessage {
-  id: number;
-  direction: string;
-  hex: string;
-  length: number;
-  cluster: string;
-  label?: string | null;
-  session_id?: string | null;
-  ts?: number;
-  paired_id?: number | null;
-}
-
-// ---- Clustered Messages page (cluster_messages) ----
-
-export interface ClusterMessage {
-  id: number;
-  direction: string;
-  hex: string;
-  length: number;
-  cluster: string;
-  label: string | null;
-  session_id: number | null;
-  ts: number;
-  paired_id: number | null;
-}
-
-export interface ClusterGroup {
-  key: string;
-  size: number;
-  c2s: number;
-  s2c: number;
-  labels: Record<string, number>;
-  example_hex: string;
-}
-
-export interface ClusterMessagesResponse {
-  status: string;
-  source_id: string;
-  dataset_id: string;
-  protocol: string;
-  total_messages: number;
-  keyword: Record<string, { offset: number; length: number; region: string; posterior: number }>;
-  clusters: ClusterGroup[];
-  messages: ClusterMessage[];
-}
-
-export interface LastApiStatus {
-  command: string;
-  target?: string;
-  durationMs: number;
-  ok: boolean;
-  hasStderr: boolean;
-}
-
-export type ActiveTab = 'results' | 'charts' | 'inspector' | 'stage2' | 'custom' | 'pairwise' | 'pipeline' | 'clusters';
-
-export type DrawerHeight = 'compact' | 'medium' | 'large';
-
-export type LogTab = 'all' | 'errors' | 'raw';
-
-export interface ApiCallResult {
-  ok: boolean;
-  data: any;
-}
-
-export interface BaselineComparison {
-  method: string;
-  msa: string;
-  time: string;
-  avgV: string;
-  forAware: string;
-}
-
-// ---- Shared byte-viewer types (MessageByteViewer) ----
-
-export type LensKind = 'region' | 'status' | 'tags' | 'in_S' | 'satisfaction';
-
-export interface AlignedByte {
-  index: number;
-  byteA: number | null;
-  byteB: number | null;
-  hexA: string;
-  hexB: string;
-  asciiA: string;
-  asciiB: string;
-  type: 'match' | 'mismatch' | 'gapA' | 'gapB';
-  offsetA: number | null;
-  offsetB: number | null;
-  isForA: boolean;
-  isForB: boolean;
-  hitA?: string;
-  hitB?: string;
-}
-
-export interface AlignmentSummary {
-  alignedLength: number;
-  matches: number;
-  mismatches: number;
-  gaps: number;
-  identityPercent: number;
-  score: number;
-}
-
-// ---------------------------------------------------------------------------
-// Pipeline Tracker (spec 4.1 / 4.2 / 4.3)
-// ---------------------------------------------------------------------------
-
 export type PipelineStageId =
   | 'load'
   | 'boundary'
@@ -302,7 +44,6 @@ export interface PipelineStage {
   status: StageStatus;
   ms: number;
   headline: string;
-  summary: Record<string, unknown>;
   attention: string[];
   error?: string | null;
 }
@@ -321,6 +62,7 @@ export interface PipelineMeta {
   protocol: string;
   file: string | null;
   n_messages: number;
+  synthetic: boolean;
   true_keyword: TrueKeyword | null;
   config_fingerprint: string;
   config_nondefault: Record<string, unknown>;
@@ -470,9 +212,9 @@ export interface ConfusionRow {
 
 export interface MetricsSummary {
   available: boolean;
-  homogeneity: number;
-  completeness: number;
-  v_measure: number;
+  homogeneity: number | null;
+  completeness: number | null;
+  v_measure: number | null;
   per_cluster: PerClusterRow[];
   confusion: ConfusionRow[];
 }
@@ -507,9 +249,10 @@ export interface MessageSummary {
   length: number;
   session_id: number;
   paired_id: number | null;
-  cluster: string | null;
+  cluster: string;
   label: string | null;
-  head_hex: string;
+  hex: string;
+  ts: number;
 }
 
 export interface PipelineTraceResponse {
@@ -642,7 +385,7 @@ export interface CandidatePath {
 }
 
 export interface FinalInfo {
-  cluster: string | null;
+  cluster: string;
   cluster_size: number;
   keyword: { offset: number; length: number } | null;
   label: string | null;

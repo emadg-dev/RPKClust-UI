@@ -1,362 +1,447 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { ActiveTab, DatasetMeta, ProtocolDetails, BenchmarkResult, SourceMeta, Hyperparameters, SampleMessage } from './types';
-import { DEFAULT_PARAMS, DEFAULT_SOURCES, BASELINE_COMPARISONS, FIG1_HEX } from './constants';
-import { useApiCall } from './hooks/useApiCall';
-import Header from './components/Header';
-import HyperparameterKnobs from './components/HyperparameterKnobs';
-import DatasetProvenance from './components/DatasetProvenance';
-import StderrDrawer from './components/StderrDrawer';
-import ResultsTab from './components/tabs/ResultsTab';
-import InspectorTab from './components/tabs/InspectorTab';
-import CustomTraceTab from './components/tabs/CustomTraceTab';
-import PipelineTab from './components/tabs/PipelineTab';
-import ClustersTab from './components/tabs/ClustersTab';
-import CandidateRankingView from './components/CandidateRankingView';
-import ClusteringMetricsView from './components/ClusteringMetricsView';
+import { useEffect, useRef, useState } from 'react';
+import {
+  Boxes,
+  ChartNoAxesColumn,
+  ChevronDown,
+  CircleCheck,
+  Download,
+  FileUp,
+  LayoutDashboard,
+  LoaderCircle,
+  MessagesSquare,
+  Play,
+  SlidersHorizontal,
+  Square,
+  X,
+} from 'lucide-react';
+import {
+  analyze,
+  api,
+  dataset,
+  errorText,
+  stages,
+  summary,
+  type Catalog,
+  type Config,
+  type Detail,
+  type Plan,
+  type Run,
+  type Source,
+} from './workspace';
+import { Alert, button, link, panel, primary } from './components/ui';
+import Overview from './components/Overview';
+import { Benchmarks, type Batch } from './components/Benchmarks';
+import { ImportDialog, ExportDialog } from './components/Transfers';
+import { Settings } from './components/Settings';
+import { Details } from './components/Details';
+import { Explorer } from './components/Explorer';
 
+const tabs = [
+  ['Overview', LayoutDashboard],
+  ['Messages', MessagesSquare],
+  ['Clusters', Boxes],
+  ['Benchmarks', ChartNoAxesColumn],
+] as const;
+type Tab = (typeof tabs)[number][0];
+type Modal = 'Import' | 'Datasets' | 'Export' | 'Settings' | Detail;
+interface Job {
+  name: string;
+  stage: string;
+  start: number;
+  index?: number;
+  count?: number;
+}
 
-import { PairwiseInspector } from './components/PairwiseInspector';
+function Monitor({ job, stop }: { job: Job; stop: () => void }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(id);
+  }, []);
+  return (
+    <div
+      className={`${panel} relative flex flex-wrap items-center justify-between gap-3 overflow-hidden p-4`}
+    >
+      <div role="status" className="flex min-w-0 flex-wrap items-center gap-2">
+        <LoaderCircle size={18} className="animate-spin text-mint" />
+        {job.count && (
+          <span className="text-mint">
+            {job.index! + 1} / {job.count}
+          </span>
+        )}
+        <strong className="wrap-anywhere">{job.name}</strong>
+        <span className="text-muted">{job.stage}</span>
+      </div>
+      <div className="flex items-center gap-4">
+        <span className="text-muted">{((now - job.start) / 1000).toFixed(1)} s</span>
+        <button className={button} onClick={stop}>
+          <Square size={13} />
+          Stop
+        </button>
+      </div>
+      {job.count && (
+        <div
+          className="absolute bottom-0 left-0 h-0.5 bg-mint"
+          style={{ width: (job.index! / job.count) * 100 + '%' }}
+        />
+      )}
+    </div>
+  );
+}
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<ActiveTab>('results');
-  const [sourcesCatalog, setSourcesCatalog] = useState<Record<string, SourceMeta>>(DEFAULT_SOURCES);
-  const [selectedSource, setSelectedSource] = useState<string>('netplier');
-  const [selectedDataset, setSelectedDataset] = useState<string>('modbus');
-  const [selectedMsgCount, setSelectedMsgCount] = useState<number>(100);
-  const [sourceDropdownOpen, setSourceDropdownOpen] = useState<boolean>(false);
-  const [loading, setLoading] = useState<boolean>(false);
-  const [benchLoading, setBenchLoading] = useState<boolean>(false);
-  const [benchProgress, setBenchProgress] = useState<number>(0);
-  const [benchmarks, setBenchmarks] = useState<BenchmarkResult[]>([]);
-  const [protoDetails, setProtoDetails] = useState<ProtocolDetails | null>(null);
-  const [customText, setCustomText] = useState<string>(FIG1_HEX);
-  const [customDetails, setCustomDetails] = useState<ProtocolDetails | null>(null);
-  const [selectedMessage, setSelectedMessage] = useState<number>(0);
-  const [params, setParams] = useState<Hyperparameters>(DEFAULT_PARAMS);
-  const [showKnobs, setShowKnobs] = useState<boolean>(false);
+  const [catalog, setCatalog] = useState<Catalog>();
+  const [config, setConfig] = useState<Config>({});
+  const [limit, setLimit] = useState(100);
+  const [run, setRun] = useState<Run>();
+  const [batch, setBatch] = useState<Batch>();
+  const [tab, setTab] = useState<Tab>('Overview');
+  const [modal, setModal] = useState<Modal>();
+  const [cluster, setCluster] = useState('');
+  const [job, setJob] = useState<Job>();
+  const [error, setError] = useState('');
+  const [stopped, setStopped] = useState(false);
+  const [failed, setFailed] = useState<Plan>();
+  const abort = useRef<AbortController | null>(null);
+  const busy = !!job;
+  const close = () => setModal(undefined);
+  const source = run?.plan.source;
+  const changed =
+    run && (limit !== run.plan.limit || JSON.stringify(config) !== JSON.stringify(run.plan.config));
 
-  const api = useApiCall();
+  function navigate(next: Tab, filter = '') {
+    setCluster(filter);
+    setTab(next);
+    close();
+    window.scrollTo(0, 0);
+  }
 
-  const serializeParams = () => ({
-    fo_lengths_for_candidates: params.fo_lengths_for_candidates,
-    sparse_ratio: params.sparse_ratio,
-    stage1_top_k: params.stage1_top_k,
-    sim_sample_size: params.sim_sample_size,
-    pos_for: [params.pos_for_base, params.pos_for_slope, params.pos_for_floor],
-    pos_nfor: params.pos_nfor,
-    bituse_endian: params.bituse_endian,
-    dmax_mode: params.dmax_mode,
-    for_exclude_rules: params.for_exclude_rules ?? params.enabled_detectors.filter((d) => d !== 'sparse'),
-    sim_sample_pairs: params.sim_sample_pairs,
-    pair_min_ratio: params.pair_min_ratio,
-    candidate_max_distinct_ratio: params.candidate_max_distinct_ratio,
-    tlv_auto_params: params.tlv_auto_params,
-    tlv_t_len: params.tlv_t_len,
-    tlv_l_len: params.tlv_l_len,
-    tlv_endian: params.tlv_endian,
-    tlv_t_lens: params.tlv_t_lens,
-    tlv_l_lens: params.tlv_l_lens,
-    tlv_endians: params.tlv_endians,
-    tlv_min_repeats: params.tlv_min_repeats,
-    tlv_min_coverage: params.tlv_min_coverage,
-    tlv_min_presence: params.tlv_min_presence,
-    tlv_max_type_cardinality: params.tlv_max_type_cardinality,
-    const_max_len: params.const_max_len,
-    seq_match_ratio: params.seq_match_ratio,
-    timestamp_slack_s: params.timestamp_slack_s,
-    address_corr_threshold: params.address_corr_threshold,
-    checksum_algorithms: params.checksum_algorithms,
-    float_min_distinct: params.float_min_distinct,
-    enable_float: params.enable_float,
-    enable_length: params.enable_length,
-    boundary_per_direction: params.boundary_per_direction,
-    boundary_require_contiguous: params.boundary_require_contiguous,
-    boundary_min_msgs: params.boundary_min_msgs,
-    boundary_include_extra_rules: params.boundary_include_extra_rules,
-    stage1_normalize: params.stage1_normalize,
-    norm_range: params.norm_range,
-    struct_mode: params.struct_mode,
-    predicate_mode: params.predicate_mode,
-    prob_clip: params.prob_clip,
-    cluster_label_mode: params.cluster_label_mode,
-    seed: params.seed,
-    session_gap_s: params.session_gap_s,
-    direction_mode: params.direction_mode,
-    max_candidates: params.max_candidates,
-  });
+  function cancel() {
+    abort.current?.abort();
+    abort.current = null;
+    setJob(undefined);
+    setStopped(true);
+  }
 
-  const fetchSources = async () => {
-    const { data } = await api.executeApiCall({ cmd: 'get_sources' }, 'sources_catalog');
-    if (data?.status === 'ok' && data.catalog) {
-      setSourcesCatalog(data.catalog);
-    }
-  };
-
-  const runAllBenchmarks = async (msgCount?: number) => {
-    setBenchLoading(true);
-    try {
-      const { data } = await api.executeApiCall({
-        cmd: 'benchmark_all',
-        source_id: selectedSource === 'all' ? 'all' : selectedSource,
-        msg_count: msgCount,
-        config: serializeParams(),
-      }, `bench_${selectedSource}`);
-      if (data?.status === 'ok') {
-        setBenchmarks(data.benchmarks);
+  async function execute(plans: Plan[], multiple = false) {
+    close();
+    abort.current?.abort();
+    const controller = new AbortController();
+    abort.current = controller;
+    const { signal } = controller;
+    setStopped(false);
+    setError('');
+    setFailed(undefined);
+    const start = Date.now();
+    const results: Batch['results'] = [];
+    const jobs = plans.map((p) => p.source);
+    const plan = { config: plans[0].config, limit: plans[0].limit };
+    if (multiple) setBatch({ jobs, plan, results: [] });
+    for (const [index, item] of plans.entries()) {
+      const progress = (stage: string) => {
+        if (!signal.aborted)
+          setJob({ name: item.source.title, stage, start, index, count: multiple ? jobs.length : undefined });
+      };
+      progress(stages.start);
+      try {
+        const result = await analyze(item, signal, progress);
+        if (signal.aborted) return;
+        if (multiple) results.push({ row: summary(result) });
+        else {
+          setRun(result);
+          setConfig(item.config);
+          setLimit(item.limit);
+          navigate('Overview');
+        }
+      } catch (e) {
+        if (signal.aborted) return;
+        if (multiple) results.push({ error: errorText(e) });
+        else {
+          setError(item.source.title + ' · ' + errorText(e));
+          setFailed(item);
+        }
       }
-    } finally {
-      setBenchLoading(false);
+      if (multiple) setBatch({ jobs, plan, results: [...results] });
     }
-  };
+    setJob(undefined);
+    abort.current = null;
+  }
 
-  const loadDataset = async (sourceId: string, datasetId: string) => {
-    setLoading(true);
+  async function initialize() {
+    const controller = new AbortController();
+    abort.current = controller;
+    setError('');
+    setStopped(false);
+    setJob({ name: 'Workspace', stage: 'Loading datasets', start: Date.now() });
     try {
-      const { data } = await api.executeApiCall({
-        cmd: 'run_dataset',
-        source_id: sourceId,
-        dataset_id: datasetId,
-        config: serializeParams(),
-      }, `${sourceId}/${datasetId}`);
-      if (data?.status === 'ok') {
-        setProtoDetails(data);
-        setSelectedMessage(0);
+      const data = await api<Catalog>({ cmd: 'get_sources' }, controller.signal);
+      if (controller.signal.aborted) return;
+      setCatalog(data);
+      setConfig(data.defaults);
+      const collection = data.catalog.netplier;
+      const sample = collection?.datasets.find((d) => d.id === 'modbus' && d.exists);
+      if (sample) await execute([{ source: dataset(collection, sample), config: data.defaults, limit: 100 }]);
+      else setJob(undefined);
+    } catch (e) {
+      if (!controller.signal.aborted) {
+        setError(errorText(e));
+        setJob(undefined);
       }
-    } finally {
-      setLoading(false);
     }
-  };
-
-  const runCustomTrace = async () => {
-    setLoading(true);
-    try {
-      const { data } = await api.executeApiCall({
-        cmd: 'run_custom',
-        text: customText,
-        config: serializeParams(),
-      }, 'custom_trace');
-      if (data?.status === 'ok') {
-        setCustomDetails(data);
-        setSelectedMessage(0);
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const resetParams = () => {
-    setParams(DEFAULT_PARAMS);
-  };
-
-  const handleBenchmarkClick = (sourceId?: string, datasetId?: string) => {
-    if (sourceId) setSelectedSource(sourceId);
-    if (datasetId) setSelectedDataset(datasetId);
-    setActiveTab('inspector');
-  };
+  }
 
   useEffect(() => {
-    fetchSources();
-    runAllBenchmarks();
+    void initialize();
+    return () => abort.current?.abort();
   }, []);
 
-  useEffect(() => {
-    runAllBenchmarks(selectedMsgCount);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedSource]);
-
-  useEffect(() => {
-    const curSource = sourcesCatalog[selectedSource] || DEFAULT_SOURCES[selectedSource];
-    if (curSource && curSource.datasets.length > 0) {
-      const filteredDatasets = curSource.datasets.filter((d) => {
-        if (selectedSource === 'binaryinferno') {
-          return d.packets === selectedMsgCount;
-        }
-        return true;
-      });
-      const exists = filteredDatasets.some((d) => d.id === selectedDataset);
-      if (!exists) {
-        setSelectedDataset(filteredDatasets[0]?.id || curSource.datasets[0].id);
-      } else {
-        loadDataset(selectedSource, selectedDataset);
-      }
-    }
-  }, [selectedSource, selectedMsgCount]);
-
-  useEffect(() => {
-    if (selectedSource === 'binaryinferno') {
-      runAllBenchmarks(selectedMsgCount);
-    }
-  }, [selectedMsgCount]);
-
-  useEffect(() => {
-    loadDataset(selectedSource, selectedDataset);
-  }, [selectedDataset]);
-
-  // Benchmark progress animation
-  useEffect(() => {
-    if (benchLoading) {
-      let p = 0;
-      const timer = setInterval(() => {
-        p += Math.random() * 15 + 5;
-        if (p >= 95) p = 95;
-        setBenchProgress(Math.round(p));
-      }, 400);
-      return () => clearInterval(timer);
-    } else {
-      setBenchProgress(100);
-      setTimeout(() => setBenchProgress(0), 800);
-    }
-  }, [benchLoading]);
-
-  const currentSource = sourcesCatalog[selectedSource] || DEFAULT_SOURCES[selectedSource] || DEFAULT_SOURCES['netplier'];
-  const availableDatasets = currentSource?.datasets || [];
-  const currentDatasetMeta = availableDatasets.find((d) => d.id === selectedDataset) || availableDatasets[0];
-
-  const currentDetails = activeTab === 'custom' ? customDetails : protoDetails;
-  const boundaryB = currentDetails?.boundary?.B ?? 0;
-  const messages = (currentDetails?.sample_messages ?? []) as SampleMessage[];
-  const topCandidate =
-    currentDetails?.keywords?.['c2s']?.ranking?.[0] ??
-    currentDetails?.keywords?.['both']?.ranking?.[0] ??
-    null;
-
-  const rpkAvgV = useMemo(() => {
-    const netplerResults = benchmarks.filter((b) => !b.error && b.v_measure !== undefined);
-    if (netplerResults.length === 0) return null;
-    const avg = netplerResults.reduce((sum, b) => sum + (b.v_measure || 0), 0) / netplerResults.length;
-    return `${(avg * 100).toFixed(1)}%`;
-  }, [benchmarks]);
-
+  const wrap = 'mx-auto w-full max-w-[1280px] px-4 sm:px-7 lg:px-10';
   return (
-    <div className="min-h-screen bg-base text-hi flex flex-col font-sans">
-      <Header
-        activeTab={activeTab}
-        setActiveTab={setActiveTab}
-        sourcesCatalog={sourcesCatalog}
-        selectedSource={selectedSource}
-        setSelectedSource={setSelectedSource}
-        sourceDropdownOpen={sourceDropdownOpen}
-        setSourceDropdownOpen={setSourceDropdownOpen}
-        currentSource={currentSource}
-        showKnobs={showKnobs}
-        setShowKnobs={setShowKnobs}
-        onReRunBenchmarks={runAllBenchmarks}
-        benchLoading={benchLoading}
-        benchProgress={benchProgress}
-        pipelineStage={benchLoading ? 'benchmark_all (BinaryInferno)' : undefined}
-      />
-
-      <HyperparameterKnobs
-        params={params}
-        setParams={setParams}
-        onReset={resetParams}
-        onApply={() => {
-          loadDataset(selectedSource, selectedDataset);
-          runAllBenchmarks();
-        }}
-        selectedSource={selectedSource}
-        selectedDataset={selectedDataset}
-        onRunAllBenchmarks={runAllBenchmarks}
-        onLoadDataset={loadDataset}
-        open={showKnobs}
-        onToggle={() => setShowKnobs(!showKnobs)}
-      />
-
-      <main className="flex-1 p-6 max-w-7xl w-full mx-auto space-y-6 pb-28">
-        {(
-          <DatasetProvenance
-            currentSource={currentSource}
-            sourcesCatalog={sourcesCatalog}
-            selectedSource={selectedSource}
-            setSelectedSource={setSelectedSource}
-            selectedMsgCount={selectedMsgCount}
-            setSelectedMsgCount={setSelectedMsgCount}
-            availableDatasets={availableDatasets}
-            selectedDataset={selectedDataset}
-            setSelectedDataset={setSelectedDataset}
-            currentDatasetMeta={currentDatasetMeta}
+    <>
+      <header className="border-b border-edge bg-panel/60">
+        <div className={`${wrap} flex flex-wrap items-center justify-between gap-x-4 lg:h-[72px]`}>
+          <div className="flex h-16 items-center gap-2.5 text-xl font-bold tracking-tight">
+            <img width="32" height="32" alt="" src="/mark.svg" />
+            RPKClust
+          </div>
+          <nav className="order-last flex w-full items-stretch justify-between gap-2 overflow-auto sm:justify-start sm:gap-7 lg:order-0 lg:ml-7 lg:h-full lg:w-auto lg:flex-1">
+            {tabs.map(([name, Icon]) => (
+              <button
+                key={name}
+                onClick={() => navigate(name)}
+                aria-current={tab === name ? 'page' : undefined}
+                disabled={(!run && name !== 'Benchmarks') || !catalog}
+                className={`flex items-center gap-2 border-b-2 py-3 text-xs font-medium sm:text-sm ${tab === name ? 'border-mint text-mint' : 'border-transparent text-muted hover:text-white'}`}
+              >
+                <Icon size={16} className="hidden sm:block" />
+                {name}
+              </button>
+            ))}
+          </nav>
+          <div className="flex items-center gap-2">
+            <button
+              className={`${button} max-sm:px-2 max-sm:text-xs`}
+              disabled={busy || !catalog}
+              onClick={() => setModal('Import')}
+            >
+              <FileUp size={16} />
+              Import
+            </button>
+            <button
+              className={`${button} max-sm:px-2 max-sm:text-xs`}
+              disabled={!run || tab === 'Benchmarks'}
+              onClick={() => setModal('Export')}
+            >
+              <Download size={16} />
+              Export
+            </button>
+          </div>
+        </div>
+      </header>
+      <main className={`${wrap} space-y-5 pt-6 pb-12 sm:pt-8`}>
+        {catalog && (
+          <div className="flex flex-wrap items-center justify-between gap-4 pb-1">
+            <div className="min-w-0">
+              {tab === 'Benchmarks' ? (
+                <h1 className="text-2xl font-semibold">Benchmarks</h1>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <h1 className="min-w-0 text-2xl font-semibold tracking-tight sm:text-[28px]">
+                      <button
+                        className="flex max-w-full items-center gap-2 hover:text-mint"
+                        title="Choose dataset"
+                        disabled={busy}
+                        onClick={() => setModal('Datasets')}
+                      >
+                        <span className="truncate">{source?.title ?? 'Choose dataset'}</span>
+                        <ChevronDown size={20} className="shrink-0 text-muted" />
+                      </button>
+                    </h1>
+                    {run && (
+                      <span className="inline-flex items-center gap-1.5 rounded-full bg-mint/10 px-2.5 py-1 text-xs font-medium text-mint">
+                        <CircleCheck size={13} />
+                        {job || changed || failed ? 'Last result' : 'Completed'}
+                      </span>
+                    )}
+                  </div>
+                  {run && (
+                    <div className="mt-1 flex flex-wrap items-center gap-2 text-[13px] text-muted">
+                      <span>{source!.group}</span> / <span>{source!.file}</span>
+                      <span className="mx-1">·</span>
+                      <time dateTime={run.date}>{new Date(run.date).toLocaleTimeString()}</time>
+                      {run.meta.synthetic && <span className="text-amber-300">· Synthetic endpoints</span>}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Message limit"
+                className="h-10 bg-panel text-[13px]"
+                disabled={busy}
+                value={limit}
+                onChange={(e) => setLimit(+e.target.value)}
+              >
+                {[50, 100, 250, 500, 1000].map((n) => (
+                  <option key={n} value={n}>
+                    {n} messages
+                  </option>
+                ))}
+              </select>
+              <button
+                disabled={busy}
+                className={`${button} h-10 max-sm:px-2.5`}
+                aria-label="Settings"
+                onClick={() => setModal('Settings')}
+              >
+                <SlidersHorizontal size={16} />
+                <span className="hidden sm:inline">Settings</span>
+              </button>
+              {tab !== 'Benchmarks' && (
+                <button
+                  className={`${primary} h-10 max-sm:px-3`}
+                  disabled={busy}
+                  onClick={() => (source ? execute([{ source, limit, config }]) : setModal('Import'))}
+                >
+                  <Play size={15} fill="currentColor" />
+                  {source ? 'Run analysis' : 'Import data'}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+        {busy && <Monitor job={job} stop={cancel} />}
+        {error && (
+          <Alert
+            onClose={
+              catalog
+                ? () => {
+                    setError('');
+                    setFailed(undefined);
+                  }
+                : undefined
+            }
+          >
+            {error}
+            <button className={`${link} ml-3`} onClick={() => (failed ? execute([failed]) : initialize())}>
+              Retry
+            </button>
+            {failed?.source.input.kind === 'upload' && (
+              <button className={`${link} ml-3`} onClick={() => setModal('Import')}>
+                Edit input
+              </button>
+            )}
+          </Alert>
+        )}
+        {!busy && stopped && (
+          <div role="status" className="flex items-center gap-4 text-muted">
+            Stopped. Completed results are still available.
+            {!catalog ? (
+              <button className={link} onClick={initialize}>
+                Retry
+              </button>
+            ) : (
+              <button aria-label="Dismiss" onClick={() => setStopped(false)}>
+                <X size={15} />
+              </button>
+            )}
+          </div>
+        )}
+        {!busy && changed && tab !== 'Benchmarks' && (
+          <Alert>
+            Settings or limit changed. Run analysis to update the results and exports.
+            <button
+              className={`${link} ml-3`}
+              onClick={() => {
+                setConfig(run.plan.config);
+                setLimit(run.plan.limit);
+              }}
+            >
+              Revert
+            </button>
+          </Alert>
+        )}
+        {tab === 'Benchmarks' && catalog ? (
+          <Benchmarks
+            catalog={catalog}
+            batch={batch}
+            busy={busy}
+            running={!!job?.count}
+            onStart={(sources) =>
+              execute(
+                sources.map((source) => ({ source, limit, config })),
+                true,
+              )
+            }
+            onOpen={(p) => execute([p])}
           />
-        )}
-
-        {activeTab === 'results' && (
-          <ResultsTab
-            benchmarks={benchmarks}
-            benchLoading={benchLoading}
-            onReEvaluate={runAllBenchmarks}
-            rpkAvgV={rpkAvgV}
-            baselines={BASELINE_COMPARISONS}
-            onBenchmarkClick={handleBenchmarkClick}
-          />
-        )}
-
-        {activeTab === 'charts' && (
-          <ClusteringMetricsView variant="chart" benchmarks={benchmarks} />
-        )}
-
-        {activeTab === 'inspector' && (
-          <InspectorTab
-            currentDetails={currentDetails}
-            boundaryB={boundaryB}
-            messages={messages}
-            selectedMessage={selectedMessage}
-            setSelectedMessage={setSelectedMessage}
-            currentSource={currentSource}
-            currentDatasetMeta={currentDatasetMeta}
-            loading={loading}
-            onReParseTrace={() => loadDataset(selectedSource, selectedDataset)}
-            onTabChange={setActiveTab}
-          />
-        )}
-
-        {activeTab === 'stage2' && (
-          <CandidateRankingView mode="chart" topCandidate={topCandidate} />
-        )}
-
-        {activeTab === 'custom' && (
-          <CustomTraceTab
-            customText={customText}
-            setCustomText={setCustomText}
-            customDetails={customDetails}
-            runCustomTrace={runCustomTrace}
-            loading={loading}
-          />
-        )}
-
-        {activeTab === 'pairwise' && (
-          <PairwiseInspector
-            messages={currentDetails?.sample_messages ?? []}
-            boundaryB={boundaryB}
-            keywords={currentDetails?.keywords}
-            hits={currentDetails?.boundary?.hits ?? []}
-            datasetName={currentDatasetMeta?.name}
-            protocolName={currentDatasetMeta?.protocol}
-          />
-        )}
-
-        {activeTab === 'pipeline' && (
-          <PipelineTab
-            executeApiCall={api.executeApiCall}
-            sourceId={selectedSource}
-            datasetId={selectedDataset}
-            maxMessages={selectedMsgCount}
-            params={params}
-          />
-        )}
-
-        {activeTab === 'clusters' && (
-          <ClustersTab
-            executeApiCall={api.executeApiCall}
-            sourceId={selectedSource}
-            datasetId={selectedDataset}
-            maxMessages={selectedMsgCount}
-            params={params}
-            datasetName={currentDatasetMeta?.name}
-            protocolName={currentDatasetMeta?.protocol}
-          />
+        ) : run ? (
+          tab === 'Overview' ? (
+            <Overview run={run} show={setModal} clusters={() => navigate('Clusters')} />
+          ) : (
+            <Explorer
+              key={run.date + tab}
+              run={run}
+              mode={tab === 'Messages' ? 'Messages' : 'Clusters'}
+              cluster={cluster}
+              openCluster={(name) => navigate('Messages', name)}
+            />
+          )
+        ) : (
+          busy && (
+            <div aria-hidden className="grid gap-5 md:grid-cols-2">
+              {[0, 1].map((i) => (
+                <div key={i} className={`${panel} h-60 motion-safe:animate-pulse`} />
+              ))}
+            </div>
+          )
         )}
       </main>
-
-      <StderrDrawer api={api} />
-    </div>
+      {catalog && (modal === 'Import' || modal === 'Datasets') && (
+        <ImportDialog
+          catalog={catalog}
+          limit={limit}
+          current={failed?.source ?? source}
+          mode={
+            modal === 'Datasets'
+              ? 'Datasets'
+              : failed?.source.input.kind === 'upload' && failed.source.input.text
+                ? 'Paste hex'
+                : 'Upload'
+          }
+          close={close}
+          start={(s) => execute([{ source: s, config, limit }])}
+        />
+      )}
+      {catalog && modal === 'Settings' && (
+        <Settings
+          config={config}
+          defaults={catalog.defaults}
+          close={close}
+          save={(c) => {
+            setConfig(c);
+            close();
+          }}
+        />
+      )}
+      {run && modal === 'Export' && <ExportDialog run={run} close={close} />}
+      {run &&
+        modal &&
+        modal !== 'Settings' &&
+        modal !== 'Export' &&
+        modal !== 'Import' &&
+        modal !== 'Datasets' && (
+          <Details
+            run={run}
+            detail={modal}
+            close={close}
+            show={setModal}
+            messages={() => navigate('Messages')}
+            clusters={() => navigate('Clusters')}
+          />
+        )}
+    </>
   );
 }

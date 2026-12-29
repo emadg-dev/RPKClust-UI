@@ -1,135 +1,104 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
-import path from 'path';
-import {defineConfig, Plugin} from 'vite';
-import {spawn, ChildProcess} from 'child_process';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { defineConfig, type Plugin } from 'vite';
 
-const PYTHON_COMMANDS: string[] = process.env.PYTHON_CMD
+const commands = process.env.PYTHON_CMD
   ? [process.env.PYTHON_CMD]
   : process.platform === 'win32'
-    ? ['py', 'python']
+    ? ['python', 'py']
     : ['python3'];
 
-function spawnPython(res: any, body: string): void {
-  let cmdIndex = 0;
+// 16 MiB uploads are base64 encoded. Leave room for options and JSON framing.
+const maxBody = 24 * 1024 * 1024;
 
-  const trySpawn = (cmd: string): void => {
-    const py: ChildProcess = spawn(cmd, ['-m', 'rpkclust.api_runner']);
+function handleRun(req: IncomingMessage, res: ServerResponse) {
+  const stream = req.headers.accept === 'application/x-ndjson';
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Content-Type', stream ? 'application/x-ndjson' : 'application/json');
+  function fail(code: number, message: string) {
+    if (res.destroyed || res.writableEnded) return;
+    if (!res.headersSent) res.statusCode = code;
+    res.end(JSON.stringify({ status: 'error', message }) + '\n');
+  }
+  if (req.method !== 'POST') return fail(405, 'POST required');
+  const chunks: Buffer[] = [];
+  let size = 0;
+  req.on('data', (chunk: Buffer) => {
+    size += chunk.length;
+    if (size > maxBody) return fail(413, 'Request too large. Choose a smaller capture.');
+    chunks.push(chunk);
+  });
+  req.on('end', () => {
+    if (!res.writableEnded && !res.destroyed) start(Buffer.concat(chunks));
+  });
+
+  function start(body: Buffer, index = 0) {
+    const child = spawn(commands[index], ['-m', 'rpkclust.api_runner'], {
+      windowsHide: true,
+      env: { ...process.env, PYTHONIOENCODING: 'utf-8', RPK_STREAM: stream ? '1' : '0' },
+    });
     let stdout = '';
     let stderr = '';
-
-    const onError = (err: Error & {code?: string}): void => {
-      if (err.code === 'ENOENT' && cmdIndex < PYTHON_COMMANDS.length - 1) {
-        cmdIndex++;
-        trySpawn(PYTHON_COMMANDS[cmdIndex]);
-      } else {
-        res.setHeader('Content-Type', 'application/json');
-        res.statusCode = 500;
-        res.end(JSON.stringify({
-          status: 'error',
-          message: `Could not find Python executable. Tried: ${PYTHON_COMMANDS.join(', ')}. Set PYTHON_CMD env var to specify the Python executable path.`,
-          stderr: err.message,
-        }));
-      }
+    let failed = false;
+    const stop = () => {
+      if (child.exitCode === null) child.kill();
     };
-
-    py.on('error', onError);
-
-    if (py.stdout) {
-      py.stdout.on('data', data => {
+    res.once('close', stop);
+    child.once('error', () => {
+      failed = true;
+      res.off('close', stop);
+      if (res.destroyed) return;
+      if (index + 1 < commands.length) start(body, index + 1);
+      else fail(500, 'Could not start Python. Check PYTHON_CMD.');
+    });
+    child.stdin.on('error', () => {
+      /* close reports the runner error */
+    });
+    child.stderr.setEncoding('utf8').on('data', (data) => {
+      stderr += data;
+    });
+    if (stream) child.stdout.pipe(res, { end: false });
+    else
+      child.stdout.setEncoding('utf8').on('data', (data) => {
         stdout += data;
       });
-    }
-    if (py.stderr) {
-      py.stderr.on('data', data => {
-        stderr += data;
-      });
-    }
-
-    py.on('close', code => {
-      res.setHeader('Content-Type', 'application/json');
-      if (code !== 0) {
-        res.statusCode = 500;
-        let responseObj: any = {
-          status: 'error',
-          stderr: stderr || 'Process terminated with non-zero exit code ' + code,
-          message: 'Python execution failed (exit code ' + code + ')',
-        };
-        try {
-          if (stdout && stdout.trim().length > 0) {
-            const parsed = JSON.parse(stdout);
-            responseObj = { ...parsed, stderr: stderr || parsed.stderr || parsed.trace };
-          }
-        } catch (_) {}
-        res.end(JSON.stringify(responseObj));
-      } else {
-        try {
-          const parsed = JSON.parse(stdout);
-          if (stderr && stderr.trim().length > 0) {
-            parsed.stderr = stderr;
-          }
-          res.statusCode = parsed.status === 'error' ? 400 : 200;
-          res.end(JSON.stringify(parsed));
-        } catch (e) {
-          res.statusCode = 500;
-          res.end(
-            JSON.stringify({
-              status: 'error',
-              stderr: stderr + (stdout ? '\n' + stdout : ''),
-              message: 'Invalid JSON response from Python runner',
-            })
-          );
-        }
+    child.once('close', (code) => {
+      res.off('close', stop);
+      if (failed || res.destroyed) return;
+      if (stream && res.headersSent) return res.end();
+      try {
+        const result = JSON.parse(stdout);
+        if (stderr.trim()) result.stderr = stderr;
+        res.statusCode = code !== 0 ? 500 : result.status === 'error' ? 400 : 200;
+        res.end(JSON.stringify(result));
+      } catch {
+        fail(500, 'No valid response from Python. Check the backend installation.');
       }
     });
-
-    if (py.stdin) {
-      py.stdin.write(body);
-      py.stdin.end();
-    }
-  };
-
-  trySpawn(PYTHON_COMMANDS[0]);
+    child.stdin.end(body);
+  }
 }
 
 function apiPlugin(): Plugin {
   return {
     name: 'rpkclust-api',
     configureServer(server) {
-      server.middlewares.use('/api/run', (req, res) => {
-        if (req.method !== 'POST') {
-          res.statusCode = 405;
-          res.end(JSON.stringify({error: 'Method not allowed'}));
-          return;
-        }
-
-        let body = '';
-        req.on('data', chunk => {
-          body += chunk;
-        });
-
-        req.on('end', () => {
-          spawnPython(res, body);
-        });
-      });
+      server.middlewares.use('/api/run', handleRun);
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use('/api/run', handleRun);
     },
   };
 }
 
-export default defineConfig(() => {
-  return {
-    plugins: [react(), tailwindcss(), apiPlugin()],
-    resolve: {
-      alias: {
-        '@': path.resolve(__dirname, '.'),
-      },
-    },
-    server: {
-      // HMR is disabled in AI Studio via DISABLE_HMR env var.
-      // Do not modify—file watching is disabled to prevent flickering during agent edits.
-      hmr: process.env.DISABLE_HMR !== 'true',
-      // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
-      watch: process.env.DISABLE_HMR === 'true' ? null : {},
-    },
-  };
+export default defineConfig({
+  plugins: [react(), tailwindcss(), apiPlugin()],
+  resolve: { alias: { '@': path.resolve(import.meta.dirname, '.') } },
+  server: {
+    hmr: process.env.DISABLE_HMR !== 'true',
+    watch: process.env.DISABLE_HMR === 'true' ? null : {},
+  },
 });
