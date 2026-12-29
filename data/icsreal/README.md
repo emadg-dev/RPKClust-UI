@@ -1,6 +1,6 @@
 # ICS Real Data Source
 
-Real ICS protocol captures from [https://github.com/ITI/ICS-Security-Tools](https://github.com/ITI/ICS-Security-Tools).
+This collection includes five byte-identical copies from the NetPlier folder. See the [provenance audit](../../docs/audit-fa/02-ground-truth.md) for individual sources. Counts below are raw frames.
 
 | Dataset | Protocol | Packet Count | True Keyword Offset |
 |---|---|---|---|

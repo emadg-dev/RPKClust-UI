@@ -56,7 +56,8 @@ The dashboard opens one Modbus sample and lets you explore messages, pairs, cand
 │   ├── icsreal/               #   7 ICS Real PCAPs
 │   └── binaryinferno/         #   24 hex traces across three sizes
 ├── docs/
-│   └── DECISIONS.md            # Design decisions (D-01 through D-B3)
+│   ├── V2-DECISIONS.md         # Historical decisions
+│   └── audit-fa/               # Audit, acceptance results and local measurements
 ├── ASSUMPTIONS.md              # Mathematical assumptions & defaults
 ├── BENCHMARKS.md               # Multi-source evaluation results
 ├── pyproject.toml              # Python package config
@@ -87,7 +88,8 @@ npm install
 # Run pipeline on a PCAP file
 rpkclust run <input.pcap> --out out/ --config config.json --explain
 
-# Evaluate against ground truth
+# Evaluate against index,label CSV using zero-based message IDs after selection.
+# Empty labels are skipped. The reference class includes message direction.
 rpkclust eval <input.pcap> --truth labels.csv
 
 # Run benchmarks
@@ -111,6 +113,19 @@ Use **Import** for PCAP, PCAPNG, hex text or CSV files up to 16 MiB. For CSV sup
 **Import → Choose folder** adds a local collection for the current browser tab. Browse nested paths or run the collection in Benchmarks. Only files selected for analysis are sent to the server.
 
 **Pipeline** streams each step's status, time and output, including separate rankings for each direction. Select a step to pin its results during a run. **Rules** compares dataset-wide detector hits with per-message diagnostic checks. Filter by message IDs such as `0, 3, 6-9`, inspect overlapping fields or export counts to CSV. The aligned byte map extends through the last fired field or inferred keyword.
+
+### Audit v2
+
+The [implementation report in Persian](docs/audit-fa/04-implementation.md) documents the measurement protocol and the remaining Figure 1 mismatch. Plain hex defaults to unknown direction. Set `hex_mode` to `alternate` for synthetic examples. Select `message_unit=application` for DNP3 transport reassembly or multi-unit Modbus frames. The dashboard exposes both choices in Settings.
+
+```bash
+python bench_table.py audit_v2 --repeats 2
+python bench_table.py control_v2 16 --dataset netplier/modbus --dataset binaryinferno/bgp_100 --dataset netplier/dnp3 --compare --repeats 3 --memory
+python bench_factors.py
+python -m rpkclust.cli run data/netplier/dnp3_100.pcap --protocol dnp3 --limit 100 --out out
+```
+
+The benchmark writes `bench_<label>.csv`. It counts each file digest once and uses the BinaryInferno file size unless an explicit limit is supplied. The CLI writes source coordinates, label provenance and the sample digest to `manifest.json`. Scores exclude missing labels. A missing prediction stays in the denominator as unclassified.
 
 ### API Mode
 
@@ -139,4 +154,4 @@ See `.env.example` for the template.
 
 - [ASSUMPTIONS.md](ASSUMPTIONS.md) — Mathematical assumptions and defaults
 - [BENCHMARKS.md](BENCHMARKS.md) — Multi-source evaluation results and dataset catalog
-- [docs/DECISIONS.md](docs/DECISIONS.md) — Design decisions for underspecified parameters
+- [docs/V2-DECISIONS.md](docs/V2-DECISIONS.md) — Historical design decisions
