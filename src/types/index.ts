@@ -3,13 +3,8 @@ export interface DatasetMeta {
   name: string;
   protocol: string;
   file: string;
-  category: string;
-  packets: number;
-  header_len: number;
-  keyword_field: string;
-  true_keyword: { offset?: number; length?: number; region?: string; name?: string; bits?: number[] };
-  expected_B: number;
-  description: string;
+  packets?: number;
+  localFile?: File;
   exists?: boolean;
   file_size_kb?: number;
 }
@@ -18,11 +13,6 @@ export interface SourceMeta {
   id: string;
   name: string;
   short_name: string;
-  citation: string;
-  url: string;
-  badge: string;
-  color: 'indigo' | 'emerald' | 'amber' | 'sky';
-  description: string;
   datasets: DatasetMeta[];
 }
 
@@ -57,6 +47,7 @@ export interface TrueKeyword {
 }
 
 export interface PipelineMeta {
+  trace_id: string;
   source_id: string;
   dataset_id: string;
   protocol: string;
@@ -244,6 +235,7 @@ export interface ConsistencyInfo {
 }
 
 export interface MessageSummary {
+  keyword_ranges: [number, number][];
   id: number;
   direction: string;
   length: number;

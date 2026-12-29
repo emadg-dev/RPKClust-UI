@@ -25,6 +25,7 @@ export interface Source {
   group: string;
   file: string;
   input: DatasetInput | UploadInput;
+  localFile?: File;
 }
 export interface Plan {
   source: Source;
@@ -61,6 +62,14 @@ export interface Summary {
 }
 export type Detail = 'load' | 'boundary' | 'ranking' | 'metrics' | 'pipeline' | 'traffic';
 
+export interface StageEvent {
+  stage: string;
+  direction?: string | null;
+  ms?: number;
+  facts?: Record<string, string | boolean | number | null>;
+  rows?: Record<string, unknown>[];
+}
+
 export const stages: Record<string, string> = {
   start: 'Starting Python',
   load: 'Loading messages',
@@ -74,7 +83,47 @@ export const stages: Record<string, string> = {
   overview: 'Checking results',
 };
 
-export function dataset(source: SourceMeta, data: DatasetMeta): Source {
+export const supportedFile = /\.(pcap(ng)?|cap|csv|txt|hex|input|tsv)$/i;
+export const uploadLimit = 16 * 1024 ** 2;
+
+export function folderSource(files: File[]): SourceMeta {
+  const name = files[0]?.webkitRelativePath.split('/')[0] || 'Local folder';
+  const datasets = files
+    .filter((f) => supportedFile.test(f.name))
+    .map((file) => {
+      const path = file.webkitRelativePath || file.name;
+      return {
+        id: path,
+        name: path.substring(path.indexOf('/') + 1),
+        file: path,
+        localFile: file,
+        protocol: '',
+        exists: file.size > 0 && file.size <= uploadLimit,
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  return { id: 'local', name, short_name: name, datasets };
+}
+
+export function uploadSource(file: File, protocol: string): Source {
+  const format = /\.(pcap(ng)?|cap)$/i.test(file.name) ? 'pcap' : /\.csv$/i.test(file.name) ? 'csv' : 'hex';
+  return {
+    title: file.name,
+    file: format.toUpperCase(),
+    group: 'Import',
+    localFile: file,
+    input: { kind: 'upload', format, protocol },
+  };
+}
+
+export function dataset(source: SourceMeta, data: DatasetMeta, protocol = data.protocol): Source {
+  if (data.localFile)
+    return {
+      ...uploadSource(data.localFile, protocol),
+      title: data.name,
+      file: data.name,
+      group: source.short_name,
+    };
   return {
     title: data.name,
     group: source.short_name,
@@ -90,7 +139,7 @@ export function requestFor(plan: Plan) {
 export async function api<T>(
   body: object,
   signal: AbortSignal,
-  progress?: (stage: string) => void,
+  progress?: (event: StageEvent) => void,
 ): Promise<T> {
   const response = await fetch('/api/run', {
     method: 'POST',
@@ -118,7 +167,7 @@ export async function api<T>(
         throw Error('Unexpected API response. Run the Vite server with the Python backend.');
       }
       if (!response.ok || event.status === 'error') throw Error(event.message || 'Analysis failed.');
-      if (event.stage) progress?.(stages[event.stage] ?? event.stage);
+      if (event.stage) progress?.(event);
       else if (event.status === 'ok') return event as T;
     }
     if (done) throw Error('The runner stopped before returning a result.');
@@ -128,8 +177,24 @@ export async function api<T>(
 export async function analyze(
   plan: Plan,
   signal: AbortSignal,
-  progress: (stage: string) => void,
+  progress: (event: StageEvent) => void,
 ): Promise<Run> {
+  const { localFile, ...source } = plan.source;
+  if (localFile && source.input.kind === 'upload') {
+    if (!localFile.size || localFile.size > uploadLimit)
+      throw Error('Choose a non-empty file of at most 16 MiB.');
+    const base64 = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      const stop = () => reader.abort();
+      signal.addEventListener('abort', stop, { once: true });
+      reader.onloadend = () => signal.removeEventListener('abort', stop);
+      reader.onload = () => resolve(String(reader.result).split(',')[1]);
+      reader.onabort = () => reject(signal.reason);
+      reader.onerror = () => reject(Error('Could not read the file. Select the location again.'));
+      reader.readAsDataURL(localFile);
+    });
+    plan = { ...plan, source: { ...source, input: { ...source.input, base64 } } };
+  }
   const result = await api<PipelineTraceResponse>(
     { cmd: 'pipeline_trace', ...requestFor(plan) },
     signal,

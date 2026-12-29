@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import sys
 import csv
+import hashlib
 import json
 import os
 import time
@@ -16,6 +17,7 @@ from rpkclust.io.loader import load_hex_lines, load_pcap, load_csv
 from rpkclust.io.sessions import pair_messages
 from rpkclust.io.uploads import load_upload
 from rpkclust.model import Trace
+from rpkclust.live import emit_stage
 from rpkclust.pipeline import run_pipeline
 from rpkclust.eval.ground_truth import (
     run_benchmark_on_pcap, run_benchmark_on_csv, PROTOCOL_TRUE_KEYWORDS,
@@ -23,7 +25,7 @@ from rpkclust.eval.ground_truth import (
 )
 from rpkclust.catalog import SOURCES, get_catalog, resolve_dataset
 from rpkclust.trace import (
-    build_overview, build_message_trace,
+    build_overview, build_message_trace, build_rule_stats, keyword_ranges,
     capture_cache_key, load_cached_capture, save_cached_capture,
 )
 
@@ -191,32 +193,58 @@ def _load_trace_input(input_spec: dict, config: Config) -> tuple[Trace, dict]:
     return trace, meta
 
 
-def _progress(stage: str) -> None:
-    if os.environ.get("RPK_STREAM") == "1":
-        print(json.dumps({"stage": stage}), flush=True)
+def _trace_id(trace: Trace) -> str:
+    """Detect changes to a dataset between analysis and an on-demand scan."""
+    digest = hashlib.sha256()
+    for msg in trace.messages:
+        digest.update(repr((msg.id, msg.ts, msg.session_id, msg.direction, len(msg.data))).encode())
+        digest.update(msg.data)
+    return digest.hexdigest()
+
+
+def _cmd_semantic_rules(data: dict, config: Config) -> dict:
+    try:
+        trace, _ = _load_trace_input(data.get("input", {}), config)
+    except (FileNotFoundError, ValueError, csv.Error) as e:
+        return {"status": "error", "message": str(e)}
+    if data.get("trace_id") != _trace_id(trace):
+        return {"status": "error", "message": "Dataset changed. Run analysis again before comparing rules."}
+    return {"status": "ok", **build_rule_stats(trace, config)}
 
 
 def _cmd_pipeline_trace(data: dict, config: Config) -> dict:
     input_spec = data.get("input", {})
-    _progress("load")
+    streaming = os.environ.get("RPK_STREAM") == "1"
+    if streaming:
+        emit_stage("load")
     t_load = time.perf_counter()
     try:
         trace, meta = _load_trace_input(input_spec, config)
     except (FileNotFoundError, ValueError, csv.Error) as e:
         return {"status": "error", "message": str(e)}
     meta["load_ms"] = round((time.perf_counter() - t_load) * 1000.0, 3)
-    res = run_pipeline(trace, config, capture=True, progress=_progress)
+    if streaming:
+        emit_stage("load", ms=meta["load_ms"], result=(trace, meta))
+    res = run_pipeline(trace, config, capture=True, stage_event=emit_stage if streaming else None)
     capture = res.trace
-    _progress("overview")
     if data.get("workspace") and capture.errors:
         stage, problem = next(iter(capture.errors.items()))
         return {"status": "error", "message": f"{stage} failed. {problem.splitlines()[-1]}"}
+    if streaming:
+        emit_stage("overview")
+    checking = time.perf_counter()
     overview = build_overview(capture, meta, config)
     if data.get("workspace"):
+        overview["meta"]["trace_id"] = _trace_id(trace)
         overview["meta"]["synthetic"] = meta.get("synthetic", False)
         overview["messages"] = _message_dicts(trace, res)
+        for item, msg in zip(overview["messages"], trace.messages):
+            keyword = res.keywords.get(msg.direction) or res.keywords.get("both")
+            item["keyword_ranges"] = keyword_ranges(msg, keyword)
         for stage in overview["stages"]:
             stage.pop("summary", None)  # Already included under the stage ID.
+    if streaming:
+        emit_stage("overview", ms=(time.perf_counter() - checking) * 1000, result=overview)
     overview["status"] = "ok"
     return overview
 
@@ -463,6 +491,9 @@ def process_request(data: dict) -> dict:
             "clusters": cluster_list,
             "messages": msgs,
         }
+
+    elif cmd == "semantic_rules":
+        return _cmd_semantic_rules(data, config)
 
     elif cmd == "pipeline_trace":
         return _cmd_pipeline_trace(data, config)

@@ -25,7 +25,7 @@ import struct
 import tempfile
 import zlib
 from collections import Counter, defaultdict
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 import numpy as np
 
@@ -489,6 +489,13 @@ def _rule_matrix(
     min_len: int,
     max_offsets: int = MAX_OFFSETS,
 ) -> List[Dict[str, Any]]:
+    return list(_iter_rule_checks(target_msgs, config, pairs, capture_range, min_len, max_offsets))
+
+
+def _iter_rule_checks(
+    target_msgs: List[Message], config: Config, pairs: List[Pair],
+    capture_range: Tuple[float, float], min_len: int, max_offsets: int,
+) -> Iterator[Dict[str, Any]]:
     """Dataset-level rule evaluation (spec 3.3).
 
     For every offset o < min(min_len, max_offsets), every rule in
@@ -498,7 +505,6 @@ def _rule_matrix(
     satisfaction share (fraction_ok) and a detail string.
     """
     limit = min(min_len, max_offsets)
-    entries: List[Dict[str, Any]] = []
     checksum_table = _build_checksum_table(target_msgs, limit)
     precomp = {"checksum_table": checksum_table}
     for offset in range(limit):
@@ -523,17 +529,52 @@ def _rule_matrix(
                     msg_ok, detail, info = [None] * len(slices), "", {}
                 n_ok = sum(1 for v in msg_ok if v is True)
                 fraction_ok = (n_ok / len(msg_ok)) if msg_ok else 0.0
-                entries.append({
+                yield {
                     "rule": det.name,
                     "offset": offset,
                     "length": l,
+                    "hit_length": hit.length if hit is not None else None,
                     "fires": fires,
                     "msg_ok": msg_ok,
                     "fraction_ok": fraction_ok,
                     "detail": detail,
                     "info": dict(hit.info) if hit is not None else {},
-                })
-    return entries
+                }
+
+
+def build_rule_stats(trace: Trace, config: Config) -> Dict[str, Any]:
+    """Scan all shared offsets once. Retain individual outcomes only for fired fields."""
+    messages = trace.messages
+    n = len(messages)
+    shortest = min((len(m.data) for m in messages), default=0)
+    rules = {
+        d.name: {
+            "enabled": getattr(config, "enable_" + d.name, True),
+            "checks": 0, "evaluated": [0] * n, "passed": [0] * n,
+        }
+        for d in _ALL_DETECTORS
+    }
+    hits = []
+    for row in _iter_rule_checks(messages, config, trace.pairs, trace.capture_range, shortest, shortest):
+        counts = rules[row["rule"]]
+        if not counts["enabled"]:
+            continue
+        counts["checks"] += 1
+        for i, ok in enumerate(row["msg_ok"]):
+            if ok is not None:
+                counts["evaluated"][i] += 1
+                counts["passed"][i] += int(ok)
+        if row["fires"]:
+            # The address detector checks one width but covers both swapped fields.
+            hits.append({
+                "rule": row["rule"], "offset": row["offset"], "length": row["hit_length"],
+                "width": row["length"], "info": _jsonify(row["info"]), "detail": row["detail"],
+                "outcomes": "".join("?" if x is None else "1" if x else "0" for x in row["msg_ok"]),
+            })
+    return {
+        "message_ids": [m.id for m in messages], "min_length": shortest,
+        "rules": rules, "hits": hits,
+    }
 
 
 def _blocking_for(entry: Dict[str, Any], msg_index: int,
@@ -1475,6 +1516,27 @@ def _nfor_covered_range(c: Candidate, m: Message) -> Optional[Tuple[int, int]]:
                 return (off, val_end)
         off += 1
     return None
+
+
+def keyword_ranges(message: Message, keyword: Optional[KeywordResult]) -> List[Tuple[int, int]]:
+    """Return half-open ranges for the inferred bytes, excluding the TLV length."""
+    if not keyword or not keyword.ranking:
+        return []
+    c = keyword.candidate
+    if c.region == "FOR":
+        end = c.offset + c.length
+        return [(c.offset, end)] if end <= len(message.data) else []
+    bounds = _nfor_covered_range(c, message)
+    if bounds is None:
+        return []
+    if c.tlv_type is None:
+        return [bounds]
+    start, end = bounds
+    type_end = start + c.t_len
+    ranges = [(start, type_end)]
+    if end > type_end + c.l_len:
+        ranges.append((type_end + c.l_len, end))
+    return ranges
 
 
 def _cluster_pr_for(c: Candidate, clusters: Dict[Optional[bytes], List[int]],

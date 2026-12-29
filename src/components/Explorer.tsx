@@ -8,7 +8,6 @@ function Payload({ msg, run, focus }: { msg: MessageSummary; run: Run; focus?: (
   const [copied, setCopied] = useState('');
   const [chunk, setChunk] = useState(0);
   const bytes = msg.hex.slice(chunk * 512, (chunk + 1) * 512).match(/../g) ?? [];
-  const top = winner(run, msg.direction);
   async function copy() {
     try {
       await navigator.clipboard.writeText(msg.hex);
@@ -33,7 +32,7 @@ function Payload({ msg, run, focus }: { msg: MessageSummary; run: Run; focus?: (
       <div className="flex flex-wrap gap-1 rounded-xl bg-base p-3 font-mono text-[13px]">
         {bytes.map((b, i) => {
           const offset = chunk * 256 + i;
-          const key = top?.region === 'FOR' && offset >= top.offset && offset < top.offset + top.length;
+          const key = msg.keyword_ranges.some(([start, end]) => offset >= start && offset < end);
           const style = key
             ? 'bg-mint font-bold text-base'
             : offset < run.boundary.B
@@ -93,7 +92,7 @@ function Inspect({ run, msg, close }: { run: Run; msg: MessageSummary; close: ()
       <div className="flex flex-wrap gap-4 text-xs">
         <span className="text-sky-200">Fixed offset</span>
         <span className="text-muted">Non-fixed offset</span>
-        <span className="text-mint">Inferred FOR keyword</span>
+        <span className="text-mint">Inferred keyword</span>
       </div>
       <Payload msg={msg} run={run} focus={setOffset} />
       <div className="rounded-lg border border-edge p-3 text-[13px]">

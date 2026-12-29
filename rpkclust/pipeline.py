@@ -4,6 +4,8 @@ Wires together preprocessing, boundary detection, candidate generation,
 two-stage inference, and clustering.
 """
 
+from __future__ import annotations
+
 import time
 import os
 import json
@@ -29,6 +31,7 @@ def run_pipeline(
     output_dir: Optional[str] = None,
     capture: bool = False,
     progress: Optional[Callable[[str], None]] = None,
+    stage_event: Optional[Callable[[str, Optional[str], Optional[float], Any], None]] = None,
 ) -> Result:
     """
     Run the full RPKClust protocol reverse engineering pipeline.
@@ -66,6 +69,8 @@ def run_pipeline(
         unchanged; with capture=True they are recorded and None is returned."""
         if progress is not None:
             progress(stage_id)
+        if stage_event is not None:
+            stage_event(stage_id, kwargs.get("direction"), None, None)
         ts = time.perf_counter()
         try:
             res = fn(*args, **kwargs)
@@ -76,6 +81,8 @@ def run_pipeline(
             return None
         dt = time.perf_counter() - ts
         timings[stage_id] = timings.get(stage_id, 0.0) + dt
+        if stage_event is not None:
+            stage_event(stage_id, kwargs.get("direction"), dt * 1000, res)
         return res
 
     # 1. FOR-NFOR Boundary Detection (Algorithm 1)

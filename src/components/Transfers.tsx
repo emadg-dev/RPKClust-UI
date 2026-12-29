@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
+import type { SourceMeta } from '../types';
 import {
   Database,
   FileCode2,
   FileText,
   FileUp,
+  FolderOpen,
   FileSpreadsheet,
   Play,
   Search,
@@ -14,7 +16,9 @@ import {
   csv,
   dataset,
   download,
-  errorText,
+  folderSource,
+  supportedFile,
+  uploadSource,
   groups,
   messageRow,
   summary,
@@ -26,23 +30,13 @@ import { Alert, button, Dialog, label, link, primary } from './ui';
 
 type Mode = 'Datasets' | 'Upload' | 'Paste hex';
 
-async function readFile(file: File): Promise<string> {
-  if (file.size === 0 || file.size > 16 * 1024 ** 2)
-    throw Error('Choose a non-empty file of at most 16 MiB.');
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).split(',')[1]);
-    reader.onerror = () => reject(Error('Could not read the file.'));
-    reader.readAsDataURL(file);
-  });
-}
-
 export function ImportDialog({
   catalog,
   current,
   mode,
   limit,
   start,
+  setFolder,
   close,
 }: {
   catalog: Catalog;
@@ -50,25 +44,22 @@ export function ImportDialog({
   mode: Mode;
   limit: number;
   start: (source: Source) => void;
+  setFolder: (folder?: SourceMeta) => void;
   close: () => void;
 }) {
   const [tab, setTab] = useState<Mode>(mode);
   const [query, setQuery] = useState('');
   const [group, setGroup] = useState(
-    current?.input.kind === 'dataset' ? current.input.source_id : Object.keys(catalog.catalog)[0],
+    current?.input.kind === 'dataset'
+      ? current.input.source_id
+      : catalog.catalog.local
+        ? 'local'
+        : Object.keys(catalog.catalog)[0],
   );
   const [text, setText] = useState(current?.input.kind === 'upload' ? (current.input.text ?? '') : '');
   const [file, setFile] = useState<File>();
   const [protocol, setProtocol] = useState('');
   const [error, setError] = useState('');
-  const [reading, setReading] = useState(false);
-  const active = useRef(true);
-  useEffect(() => {
-    active.current = true;
-    return () => {
-      active.current = false;
-    };
-  }, []);
   const source = catalog.catalog[group];
   const items =
     source?.datasets.filter((item) =>
@@ -76,49 +67,42 @@ export function ImportDialog({
     ) ?? [];
   function choose(f?: File) {
     setError('');
-    if (f && !/\.(pcap(ng)?|cap|csv|txt|hex|input|tsv)$/i.test(f.name)) {
+    if (f && !supportedFile.test(f.name)) {
       setError('Unsupported extension. Choose a capture, CSV or hex text.');
       setFile(undefined);
     } else setFile(f);
   }
-  async function submit() {
-    setReading(true);
-    try {
-      if (tab === 'Paste hex') {
-        start({
-          title: 'Pasted trace',
-          file: 'Hex text',
-          group: 'Import',
-          input: { kind: 'upload', format: 'hex', text, protocol },
-        });
-      } else if (file) {
-        const format = /\.(pcap(ng)?|cap)$/i.test(file.name)
-          ? 'pcap'
-          : /\.csv$/i.test(file.name)
-            ? 'csv'
-            : 'hex';
-        const base64 = await readFile(file);
-        if (!active.current) return;
-        start({
-          title: file.name,
-          file: format.toUpperCase(),
-          group: 'Import',
-          input: { kind: 'upload', format, base64, protocol },
-        });
-      }
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setReading(false);
+  function submit() {
+    if (tab === 'Paste hex') {
+      start({
+        title: 'Pasted trace',
+        file: 'Hex text',
+        group: 'Import',
+        input: { kind: 'upload', format: 'hex', text, protocol },
+      });
+    } else if (file) {
+      start(uploadSource(file, protocol));
     }
   }
+  const groundTruth = (
+    <label className="block">
+      <span className={label}>Ground truth</span>
+      <select className="w-full" value={protocol} onChange={(e) => setProtocol(e.target.value)}>
+        <option value="">Use input labels · skip scores if absent</option>
+        {catalog.protocols.map((p) => (
+          <option key={p} value={p}>
+            Extract using {p.toUpperCase()} rules
+          </option>
+        ))}
+      </select>
+    </label>
+  );
   return (
     <Dialog title="Import data" onClose={close}>
       <div className="flex gap-1 rounded-xl bg-base p-1">
         {(['Datasets', 'Upload', 'Paste hex'] as const).map((t) => (
           <button
             key={t}
-            disabled={reading}
             aria-pressed={tab === t}
             className={`flex-1 rounded-lg px-2 py-2 text-[13px] font-medium ${tab === t ? 'bg-raised text-white' : 'text-muted hover:text-white'}`}
             onClick={() => {
@@ -130,6 +114,56 @@ export function ImportDialog({
           </button>
         ))}
       </div>
+      {tab !== 'Paste hex' && (
+        <div>
+          <div className="flex items-center justify-between gap-2">
+            <label className={`${button} cursor-pointer focus-within:ring-1 focus-within:ring-mint`}>
+              <FolderOpen size={16} />
+              Choose folder
+              <input
+                ref={(element) => element?.setAttribute('webkitdirectory', '')}
+                className="sr-only"
+                type="file"
+                multiple
+                aria-label="Choose dataset folder"
+                onChange={(e) => {
+                  const files = Array.from(e.target.files ?? []);
+                  e.target.value = '';
+                  if (!files.length) return;
+                  const folder = folderSource(files);
+                  if (!folder.datasets.length) {
+                    setError('No supported captures, CSV or hex files in that folder.');
+                    return;
+                  }
+                  setFolder(folder);
+                  setGroup('local');
+                  setTab('Datasets');
+                  setQuery('');
+                  setError('');
+                  setProtocol('');
+                }}
+              />
+            </label>
+            {catalog.catalog.local && (
+              <button
+                className={link}
+                onClick={() => {
+                  setFolder();
+                  setGroup(Object.keys(catalog.catalog)[0]);
+                  setQuery('');
+                  setError('');
+                }}
+              >
+                Remove folder
+              </button>
+            )}
+          </div>
+          <p className="mt-2 text-xs leading-5 text-muted">
+            Folders stay available in this tab until reload. Only files you run are sent to the server.
+          </p>
+        </div>
+      )}
+      {error && <Alert>{error}</Alert>}
       {tab === 'Datasets' ? (
         <>
           <select
@@ -157,21 +191,34 @@ export function ImportDialog({
               onChange={(e) => setQuery(e.target.value)}
             />
           </div>
+          {group === 'local' && groundTruth}
           <p className="text-xs text-muted">Select a dataset to analyze up to {limit} messages.</p>
           <div className="max-h-[42dvh] divide-y divide-edge overflow-auto">
             {items.map((item) => (
               <button
                 key={item.id}
                 disabled={!item.exists}
-                onClick={() => start(dataset(source, item))}
+                onClick={() => start(dataset(source, item, protocol))}
                 className="flex w-full items-center gap-3 rounded-lg px-2 py-3 text-left hover:bg-raised"
               >
                 <Database size={16} className="shrink-0 text-muted" />
-                <span className="flex-1">
+                <span className="min-w-0 flex-1 wrap-anywhere">
                   {item.name}
-                  <span className="block text-xs text-muted">{item.file.split('/').pop()}</span>
+                  <span className="block text-xs text-muted">
+                    {item.localFile
+                      ? item.localFile.size < 1024
+                        ? item.localFile.size + ' B'
+                        : (item.localFile.size / 1024).toFixed(1) + ' KiB'
+                      : item.file.split('/').pop()}
+                  </span>
                 </span>
-                {item.exists ? <Play size={15} className="text-mint" /> : 'File missing'}
+                {item.exists ? (
+                  <Play size={15} className="text-mint" />
+                ) : item.localFile ? (
+                  'Empty or over 16 MiB'
+                ) : (
+                  'File missing'
+                )}
               </button>
             ))}
             {!items.length && <p className="py-4 text-muted">No matching datasets.</p>}
@@ -243,26 +290,15 @@ export function ImportDialog({
               for client and 1 for server with port mode. Timestamps and endpoints are synthetic.
             </p>
           </details>
-          <label className="block">
-            <span className={label}>Ground truth</span>
-            <select className="w-full" value={protocol} onChange={(e) => setProtocol(e.target.value)}>
-              <option value="">Use input labels · skip scores if absent</option>
-              {catalog.protocols.map((p) => (
-                <option key={p} value={p}>
-                  Extract using {p.toUpperCase()} rules
-                </option>
-              ))}
-            </select>
-          </label>
+          {groundTruth}
           <p className="text-xs leading-5 text-muted">
             {protocol
               ? 'Rules apply protocol cleaning and estimate labels from bytes. Use only with a matching protocol.'
               : 'Data is sent to the Python runner on this server for analysis.'}
           </p>
-          {error && <Alert>{error}</Alert>}
           <button
             className={`${primary} w-full`}
-            disabled={reading || (tab === 'Upload' ? !file : !text.trim())}
+            disabled={tab === 'Upload' ? !file : !text.trim()}
             onClick={submit}
           >
             <Play size={15} />

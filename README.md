@@ -108,6 +108,10 @@ Use **Import** for PCAP, PCAPNG, hex text or CSV files up to 16 MiB. For CSV sup
 
 **Benchmarks** runs the selected datasets sequentially. Stop keeps completed rows available for download. The dashboard requests newline-delimited progress events with `Accept: application/x-ndjson`. Other clients continue to receive a single JSON response.
 
+**Import → Choose folder** adds a local collection for the current browser tab. Browse nested paths or run the collection in Benchmarks. Only files selected for analysis are sent to the server.
+
+**Pipeline** streams each step's status, time and output, including separate rankings for each direction. Select a step to pin its results during a run. **Rules** compares dataset-wide detector hits with per-message diagnostic checks. Filter by message IDs such as `0, 3, 6-9`, inspect overlapping fields or export counts to CSV. The aligned byte map extends through the last fired field or inferred keyword.
+
 ### API Mode
 
 ```bash

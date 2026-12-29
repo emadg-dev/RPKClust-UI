@@ -33,19 +33,27 @@ export function Benchmarks({
   onStart: (sources: Source[]) => void;
   onOpen: (plan: Plan) => void;
 }) {
-  const [collection, setCollection] = useState(
-    batch?.jobs[0]?.input.kind === 'dataset'
-      ? batch.jobs[0].input.source_id
-      : Object.keys(catalog.catalog)[0],
-  );
+  const first = batch?.jobs[0]?.input;
+  const [collection, setCollection] = useState(() => {
+    if (first?.kind === 'upload' && catalog.catalog.local) return 'local';
+    if (first?.kind !== 'dataset') return Object.keys(catalog.catalog)[0];
+    const mixed = batch?.jobs.some(
+      ({ input }) => input.kind === 'dataset' && input.source_id !== first.source_id,
+    );
+    return mixed ? 'all' : first.source_id;
+  });
   const [fileSize, setFileSize] = useState('');
-  const sources = collection === 'all' ? Object.values(catalog.catalog) : [catalog.catalog[collection]];
+  const sources =
+    collection === 'all'
+      ? Object.values(catalog.catalog).filter((s) => s.id !== 'local')
+      : [catalog.catalog[collection]];
+  const [protocol, setProtocol] = useState(first?.kind === 'upload' ? first.protocol : '');
   const variants =
     collection === 'binaryinferno' ? [...new Set(sources[0].datasets.map((d) => d.packets))] : [];
   const jobs = sources.flatMap((source) =>
     source.datasets
       .filter((d) => d.exists && (!fileSize || !variants.length || d.packets === +fileSize))
-      .map((d) => dataset(source, d)),
+      .map((d) => dataset(source, d, protocol)),
   );
   const scores = batch?.results.flatMap((r) => (r.row?.v_measure == null ? [] : [r.row.v_measure])) ?? [];
   const avg = scores.length ? scores.reduce((s, v) => s + v, 0) / scores.length : null;
@@ -94,8 +102,23 @@ export function Benchmarks({
               {s.short_name}
             </option>
           ))}
-          <option value="all">All collections</option>
+          <option value="all">All built-in collections</option>
         </select>
+        {collection === 'local' && (
+          <select
+            aria-label="Folder labels"
+            value={protocol}
+            disabled={busy}
+            onChange={(e) => setProtocol(e.target.value)}
+          >
+            <option value="">Use input labels</option>
+            {catalog.protocols.map((p) => (
+              <option key={p} value={p}>
+                Extract {p.toUpperCase()} labels
+              </option>
+            ))}
+          </select>
+        )}
         {variants.length > 0 && (
           <select
             aria-label="Source file size"
@@ -116,6 +139,12 @@ export function Benchmarks({
           Run {jobs.length} datasets
         </button>
       </div>
+      {collection === 'local' && (
+        <p className="mb-4 text-xs text-muted">
+          Each of the {jobs.length} eligible files will be sent to this server for analysis. Only select a
+          protocol if it applies to the whole folder.
+        </p>
+      )}
       {!batch ? (
         <p className="max-w-2xl leading-6 text-muted">
           Each dataset runs once with the selected message limit and settings. The comparison includes only

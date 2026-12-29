@@ -6,6 +6,8 @@ import {
   CircleCheck,
   Download,
   FileUp,
+  Workflow,
+  ScanLine,
   LayoutDashboard,
   LoaderCircle,
   MessagesSquare,
@@ -26,6 +28,7 @@ import {
   type Detail,
   type Plan,
   type Run,
+  type StageEvent,
   type Source,
 } from './workspace';
 import { Alert, button, link, panel, primary } from './components/ui';
@@ -35,9 +38,13 @@ import { ImportDialog, ExportDialog } from './components/Transfers';
 import { Settings } from './components/Settings';
 import { Details } from './components/Details';
 import { Explorer } from './components/Explorer';
+import { Pipeline, stepKey, type PipelineLog } from './components/Pipeline';
+import { SemanticRules } from './components/SemanticRules';
 
 const tabs = [
   ['Overview', LayoutDashboard],
+  ['Pipeline', Workflow],
+  ['Rules', ScanLine],
   ['Messages', MessagesSquare],
   ['Clusters', Boxes],
   ['Benchmarks', ChartNoAxesColumn],
@@ -52,7 +59,7 @@ interface Job {
   count?: number;
 }
 
-function Monitor({ job, stop }: { job: Job; stop: () => void }) {
+function Monitor({ job, stop, inspect }: { job: Job; stop: () => void; inspect?: () => void }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 250);
@@ -73,6 +80,11 @@ function Monitor({ job, stop }: { job: Job; stop: () => void }) {
         <span className="text-muted">{job.stage}</span>
       </div>
       <div className="flex items-center gap-4">
+        {inspect && (
+          <button className={link} onClick={inspect}>
+            Live details
+          </button>
+        )}
         <span className="text-muted">{((now - job.start) / 1000).toFixed(1)} s</span>
         <button className={button} onClick={stop}>
           <Square size={13} />
@@ -99,11 +111,14 @@ export default function App() {
   const [modal, setModal] = useState<Modal>();
   const [cluster, setCluster] = useState('');
   const [job, setJob] = useState<Job>();
+  const [logs, setLogs] = useState<PipelineLog[]>([]);
+  const [execution, setExecution] = useState(0);
   const [error, setError] = useState('');
   const [stopped, setStopped] = useState(false);
   const [failed, setFailed] = useState<Plan>();
   const abort = useRef<AbortController | null>(null);
   const busy = !!job;
+  const batchPipeline = tab === 'Pipeline' && logs[0]?.batch;
   const close = () => setModal(undefined);
   const source = run?.plan.source;
   const changed =
@@ -119,6 +134,7 @@ export default function App() {
   function cancel() {
     abort.current?.abort();
     abort.current = null;
+    setLogs((list) => list.map((l) => (l.status === 'Running' ? { ...l, status: 'Stopped' } : l)));
     setJob(undefined);
     setStopped(true);
   }
@@ -129,6 +145,8 @@ export default function App() {
     const controller = new AbortController();
     abort.current = controller;
     const { signal } = controller;
+    setExecution((n) => n + 1);
+    setLogs([]);
     setStopped(false);
     setError('');
     setFailed(undefined);
@@ -138,23 +156,40 @@ export default function App() {
     const plan = { config: plans[0].config, limit: plans[0].limit };
     if (multiple) setBatch({ jobs, plan, results: [] });
     for (const [index, item] of plans.entries()) {
-      const progress = (stage: string) => {
-        if (!signal.aborted)
-          setJob({ name: item.source.title, stage, start, index, count: multiple ? jobs.length : undefined });
+      const name = item.source.title;
+      const current = { name, start, index, count: multiple ? jobs.length : undefined };
+      setJob({ ...current, stage: stages.start });
+      setLogs((list) => [...list, { name, steps: {}, status: 'Running', batch: multiple }]);
+      function update(change: (log: PipelineLog) => PipelineLog) {
+        setLogs((list) => list.map((l, i) => (i === index ? change(l) : l)));
+      }
+      const progress = (event: StageEvent) => {
+        if (signal.aborted) return;
+        if (event.ms == null)
+          setJob({
+            ...current,
+            stage:
+              (stages[event.stage] ?? event.stage) +
+              (event.direction ? ' · ' + event.direction.toUpperCase() : ''),
+          });
+        update((log) => ({ ...log, steps: { ...log.steps, [stepKey(event)]: event } }));
       };
-      progress(stages.start);
       try {
         const result = await analyze(item, signal, progress);
         if (signal.aborted) return;
+        update((log) => ({ ...log, status: 'Completed' }));
         if (multiple) results.push({ row: summary(result) });
         else {
           setRun(result);
           setConfig(item.config);
           setLimit(item.limit);
-          navigate('Overview');
+          setCluster('');
+          setTab((current) => (current === 'Pipeline' || current === 'Rules' ? current : 'Overview'));
+          close();
         }
       } catch (e) {
         if (signal.aborted) return;
+        update((log) => ({ ...log, status: 'Failed', error: errorText(e) }));
         if (multiple) results.push({ error: errorText(e) });
         else {
           setError(item.source.title + ' · ' + errorText(e));
@@ -199,19 +234,19 @@ export default function App() {
   return (
     <>
       <header className="border-b border-edge bg-panel/60">
-        <div className={`${wrap} flex flex-wrap items-center justify-between gap-x-4 lg:h-[72px]`}>
+        <div className={`${wrap} flex flex-wrap items-center justify-between gap-x-4 xl:h-[72px]`}>
           <div className="flex h-16 items-center gap-2.5 text-xl font-bold tracking-tight">
             <img width="32" height="32" alt="" src="/mark.svg" />
             RPKClust
           </div>
-          <nav className="order-last flex w-full items-stretch justify-between gap-2 overflow-auto sm:justify-start sm:gap-7 lg:order-0 lg:ml-7 lg:h-full lg:w-auto lg:flex-1">
+          <nav className="order-last grid grid-cols-3 w-full items-stretch justify-between gap-x-2 sm:flex sm:gap-4 xl:order-0 xl:ml-6 xl:h-full xl:w-auto xl:flex-1 xl:justify-start xl:gap-6">
             {tabs.map(([name, Icon]) => (
               <button
                 key={name}
                 onClick={() => navigate(name)}
                 aria-current={tab === name ? 'page' : undefined}
-                disabled={(!run && name !== 'Benchmarks') || !catalog}
-                className={`flex items-center gap-2 border-b-2 py-3 text-xs font-medium sm:text-sm ${tab === name ? 'border-mint text-mint' : 'border-transparent text-muted hover:text-white'}`}
+                disabled={!catalog || (name === 'Pipeline' ? !logs.length : !run && name !== 'Benchmarks')}
+                className={`flex items-center justify-center gap-2 border-b-2 py-3 text-xs font-medium sm:text-sm ${tab === name ? 'border-mint text-mint' : 'border-transparent text-muted hover:text-white'}`}
               >
                 <Icon size={16} className="hidden sm:block" />
                 {name}
@@ -229,7 +264,11 @@ export default function App() {
             </button>
             <button
               className={`${button} max-sm:px-2 max-sm:text-xs`}
-              disabled={!run || tab === 'Benchmarks'}
+              disabled={
+                !run ||
+                tab === 'Benchmarks' ||
+                (tab === 'Pipeline' && (logs[0]?.status !== 'Completed' || batchPipeline))
+              }
               onClick={() => setModal('Export')}
             >
               <Download size={16} />
@@ -242,8 +281,8 @@ export default function App() {
         {catalog && (
           <div className="flex flex-wrap items-center justify-between gap-4 pb-1">
             <div className="min-w-0">
-              {tab === 'Benchmarks' ? (
-                <h1 className="text-2xl font-semibold">Benchmarks</h1>
+              {tab === 'Benchmarks' || tab === 'Pipeline' ? (
+                <h1 className="text-2xl font-semibold">{tab}</h1>
               ) : (
                 <>
                   <div className="flex flex-wrap items-center gap-3">
@@ -267,7 +306,8 @@ export default function App() {
                   </div>
                   {run && (
                     <div className="mt-1 flex flex-wrap items-center gap-2 text-[13px] text-muted">
-                      <span>{source!.group}</span> / <span>{source!.file}</span>
+                      <span className="wrap-anywhere">{source!.group}</span> /{' '}
+                      <span className="wrap-anywhere">{source!.file}</span>
                       <span className="mx-1">·</span>
                       <time dateTime={run.date}>{new Date(run.date).toLocaleTimeString()}</time>
                       {run.meta.synthetic && <span className="text-amber-300">· Synthetic endpoints</span>}
@@ -276,43 +316,59 @@ export default function App() {
                 </>
               )}
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                aria-label="Message limit"
-                className="h-10 bg-panel text-[13px]"
-                disabled={busy}
-                value={limit}
-                onChange={(e) => setLimit(+e.target.value)}
-              >
-                {[50, 100, 250, 500, 1000].map((n) => (
-                  <option key={n} value={n}>
-                    {n} messages
-                  </option>
-                ))}
-              </select>
-              <button
-                disabled={busy}
-                className={`${button} h-10 max-sm:px-2.5`}
-                aria-label="Settings"
-                onClick={() => setModal('Settings')}
-              >
-                <SlidersHorizontal size={16} />
-                <span className="hidden sm:inline">Settings</span>
+            {batchPipeline ? (
+              <button className={button} onClick={() => navigate('Benchmarks')}>
+                View benchmarks
               </button>
-              {tab !== 'Benchmarks' && (
-                <button
-                  className={`${primary} h-10 max-sm:px-3`}
+            ) : tab === 'Pipeline' && !busy && logs[0]?.status !== 'Completed' ? (
+              <button className={button} onClick={() => (run ? navigate('Overview') : setModal('Import'))}>
+                {run ? 'View last result' : 'Import data'}
+              </button>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="Message limit"
+                  className="h-10 bg-panel text-[13px]"
                   disabled={busy}
-                  onClick={() => (source ? execute([{ source, limit, config }]) : setModal('Import'))}
+                  value={limit}
+                  onChange={(e) => setLimit(+e.target.value)}
                 >
-                  <Play size={15} fill="currentColor" />
-                  {source ? 'Run analysis' : 'Import data'}
+                  {[50, 100, 250, 500, 1000].map((n) => (
+                    <option key={n} value={n}>
+                      {n} messages
+                    </option>
+                  ))}
+                </select>
+                <button
+                  disabled={busy}
+                  className={`${button} h-10 max-sm:px-2.5`}
+                  aria-label="Settings"
+                  onClick={() => setModal('Settings')}
+                >
+                  <SlidersHorizontal size={16} />
+                  <span className="hidden sm:inline">Settings</span>
                 </button>
-              )}
-            </div>
+                {tab !== 'Benchmarks' && (
+                  <button
+                    className={`${primary} h-10 max-sm:px-3`}
+                    disabled={busy}
+                    onClick={() => (source ? execute([{ source, limit, config }]) : setModal('Import'))}
+                  >
+                    <Play size={15} fill="currentColor" />
+                    {source ? 'Run analysis' : 'Import data'}
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
-        {busy && <Monitor job={job} stop={cancel} />}
+        {busy && (
+          <Monitor
+            job={job}
+            stop={cancel}
+            inspect={tab !== 'Pipeline' && logs.length ? () => navigate('Pipeline') : undefined}
+          />
+        )}
         {error && (
           <Alert
             onClose={
@@ -363,8 +419,11 @@ export default function App() {
             </button>
           </Alert>
         )}
-        {tab === 'Benchmarks' && catalog ? (
+        {tab === 'Pipeline' && logs.length ? (
+          <Pipeline key={execution} logs={logs} />
+        ) : tab === 'Benchmarks' && catalog ? (
           <Benchmarks
+            key={catalog.catalog.local?.name}
             catalog={catalog}
             batch={batch}
             busy={busy}
@@ -380,7 +439,7 @@ export default function App() {
         ) : run ? (
           tab === 'Overview' ? (
             <Overview run={run} show={setModal} clusters={() => navigate('Clusters')} />
-          ) : (
+          ) : tab === 'Rules' ? null : (
             <Explorer
               key={run.date + tab}
               run={run}
@@ -398,11 +457,19 @@ export default function App() {
             </div>
           )
         )}
+        {run && <SemanticRules key={run.date} run={run} active={tab === 'Rules'} />}
       </main>
       {catalog && (modal === 'Import' || modal === 'Datasets') && (
         <ImportDialog
           catalog={catalog}
           limit={limit}
+          setFolder={(folder) => {
+            const next = { ...catalog.catalog };
+            if (folder) next.local = folder;
+            else delete next.local;
+            if (batch?.jobs.some((j) => j.localFile)) setBatch(undefined);
+            setCatalog({ ...catalog, catalog: next });
+          }}
           current={failed?.source ?? source}
           mode={
             modal === 'Datasets'
