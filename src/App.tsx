@@ -310,6 +310,10 @@ export default function App() {
                       <span className="wrap-anywhere">{source!.file}</span>
                       <span className="mx-1">·</span>
                       <time dateTime={run.date}>{new Date(run.date).toLocaleTimeString()}</time>
+                      {run.meta.shortfall > 0 && (
+                        <span className="text-amber-300">· {run.meta.shortfall} fewer than requested</span>
+                      )}
+                      {run.load.per_direction.unk && <span>· Unknown direction</span>}
                       {run.meta.synthetic && <span className="text-amber-300">· Synthetic endpoints</span>}
                     </div>
                   )}

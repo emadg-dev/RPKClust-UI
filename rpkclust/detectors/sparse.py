@@ -28,12 +28,12 @@ class SparseDetector:
         ratio = len(unique_vals) / max_possible
 
         # For k=1: max 5 values (256 * 0.02 = 5.12)
-        if k == 1 and len(unique_vals) > 5:
+        if ctx.config.method == "legacy" and k == 1 and len(unique_vals) > 5:
             return None
 
         # For k=2: in finite packet traces (e.g. N=100), sparse fields are opcodes/status flags with <= 10 values
         # Fields with many distinct values (e.g. 50 distinct IDs) are transaction IDs / entropy, not sparse.
-        if k == 2 and (len(unique_vals) > 10 or len(unique_vals) > 0.15 * len(slices)):
+        if ctx.config.method == "legacy" and k == 2 and (len(unique_vals) > 10 or len(unique_vals) > 0.15 * len(slices)):
             return None
 
         if ratio <= ctx.config.sparse_ratio:

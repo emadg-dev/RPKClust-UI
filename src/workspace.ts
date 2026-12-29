@@ -52,6 +52,11 @@ export interface Summary {
   labeled: number;
   clusters: number;
   boundary: number;
+  sha256: string;
+  id_hash: string;
+  available: number;
+  shortfall: number;
+  undirected: string;
   c2s: string;
   s2c: string;
   homogeneity: number | null;
@@ -211,7 +216,7 @@ export const errorText = (err: unknown) => (err instanceof Error ? err.message :
 export const labeled = (run: Run) => run.messages.filter((m) => m.label != null).length;
 export const total = (run: Run) => run.stages.reduce((s, item) => s + item.ms, 0);
 export const winner = (run: Run, dir: string) =>
-  run.load.per_direction[dir] ? run.stage2[dir]?.rows[0] : undefined;
+  run.load.per_direction[dir] ? (run.stage2[dir] ?? run.stage2.both)?.rows[0] : undefined;
 export const field = (row?: { offset: number; length: number } | null) =>
   row ? `${row.offset} / ${row.length} B` : '—';
 
@@ -245,6 +250,11 @@ export function summary(run: Run): Summary {
     labeled: labeled(run),
     clusters: groups(run).length,
     boundary: run.boundary.B,
+    sha256: run.meta.sha256,
+    id_hash: run.meta.id_hash,
+    available: run.meta.available,
+    shortfall: run.meta.shortfall,
+    undirected: field(winner(run, 'unk')),
     c2s: field(winner(run, 'c2s')),
     s2c: field(winner(run, 's2c')),
     homogeneity,
@@ -268,7 +278,7 @@ export function csv<T extends object>(name: string, rows: T[]) {
   if (!rows.length) return;
   const keys = Object.keys(rows[0]) as (keyof T)[];
   const quote = (v: unknown) => {
-    const s = String(v ?? '');
+    const s = v != null && typeof v === 'object' ? JSON.stringify(v) : String(v ?? '');
     const safe = typeof v === 'string' && /^\s*[=+@-]/.test(s) ? "'" + s : s;
     return '"' + safe.replaceAll('"', '""') + '"';
   };
@@ -277,5 +287,5 @@ export function csv<T extends object>(name: string, rows: T[]) {
 }
 
 export function messageRow({ direction, label, hex, ...rest }: MessageSummary) {
-  return { direction: direction === 'c2s' ? 0 : 1, type: label, hex, ...rest };
+  return { direction: direction === 'c2s' ? 0 : direction === 's2c' ? 1 : 'unk', type: label, hex, ...rest };
 }

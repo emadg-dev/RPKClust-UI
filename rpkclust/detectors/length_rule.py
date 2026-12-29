@@ -28,12 +28,14 @@ class LengthDetector:
         for endian in ("big", "little"):
             vals = [int.from_bytes(s, endian) for s in slices]
             usable = [(L, v) for L, v in zip(msg_lengths, vals) if L < MAX_LEN]
-            if len(usable) < 10:
+            if ctx.config.method == "paper":
+                usable = list(zip(msg_lengths, vals))
+            if len(usable) < (10 if ctx.config.method == "legacy" else 3):
                 continue
             for variant, adj in (("total_len", 0), ("remaining_len", offset)):
                 cnt = Counter((L - adj) - v for L, v in usable)
                 c, n = cnt.most_common(1)[0]
-                if n / len(usable) >= 0.9 and -32 <= c <= 32:
+                if n / len(usable) >= (0.9 if ctx.config.method == "legacy" else 1.0) and -32 <= c <= 32:
                     return Hit(rule=self.name, offset=offset, length=k,
                             info={"c": c, "variant": variant, "endian": endian})
 

@@ -3,7 +3,9 @@ Algorithm 3: Keyword Candidate Generation in NFOR (Non-Fixed-Offset Region).
 Detects TLV patterns and generates combined T-V candidate fields.
 """
 
-from typing import List, Dict, Tuple, Optional, Set
+from __future__ import annotations
+
+from typing import List, Dict, Tuple
 from rpkclust.model import Message, Candidate
 from rpkclust.config import Config
 
@@ -94,17 +96,21 @@ def generate_nfor_candidates(
                     off = 0
                     msg_tlvs = []
 
-                    while off <= len(nfor) - (t_len + l_len):
+                    chain = []
+                    while off + t_len + l_len <= len(nfor):
                         valid, val_len = validate_tlv(nfor, off, t_len, l_len, endian)
-                        if valid:
-                            type_tag = nfor[off:off + t_len]
-                            val_bytes = nfor[off + t_len + l_len:off + t_len + l_len + val_len]
-                            abs_offset = boundary_b + off + t_len + l_len
-                            msg_tlvs.append((type_tag, val_bytes, abs_offset))
-                            off += t_len + l_len + val_len
-                        else:
+                        if not valid:
+                            if len(chain) >= config.tlv_min_repeats or config.method == "legacy":
+                                msg_tlvs.extend(chain)
+                            chain = []
                             off += 1
-
+                            continue
+                        start = off + t_len + l_len
+                        tag = nfor[off:off+t_len]
+                        chain.append((tag, nfor[start:start+val_len], boundary_b + start))
+                        off = start + val_len
+                    if len(chain) >= config.tlv_min_repeats or config.method == "legacy":
+                        msg_tlvs.extend(chain)
                     if msg_tlvs:
                         parsed_count += 1
                     temp_parsed.append(msg_tlvs)
@@ -120,20 +126,24 @@ def generate_nfor_candidates(
                     best_coverage = coverage
                     detected_tlvs_by_msg = temp_parsed
 
-    if not best_config or (config.tlv_auto_params and best_coverage < config.tlv_min_coverage):
+    if not best_config or ((config.tlv_auto_params or config.method == "paper") and best_coverage < config.tlv_min_coverage):
         return [], {"best_config": None, "coverage": best_coverage}
 
     t_len, l_len, endian = best_config
 
     # Group detected TLVs by type tag T across messages
     type_occurrences: Dict[bytes, List[Tuple[bytes, int]]] = {}
-    for msg_tlvs in detected_tlvs_by_msg:
+    occurrences = {}
+    for m, msg_tlvs in zip(target_msgs, detected_tlvs_by_msg):
         seen_in_msg = set()
         for t_tag, v_val, abs_off in msg_tlvs:
             if t_tag not in seen_in_msg:
                 type_occurrences.setdefault(t_tag, []).append((v_val, abs_off))
+                occurrences.setdefault(t_tag, {})[m.id] = (abs_off-t_len-l_len, abs_off+len(v_val))
                 seen_in_msg.add(t_tag)
 
+    if len(type_occurrences) > config.tlv_max_type_cardinality:
+        return [], {"rejected": "type_cardinality", "coverage": best_coverage}
     candidates: List[Candidate] = []
     num_msgs = len(target_msgs)
 
@@ -151,6 +161,7 @@ def generate_nfor_candidates(
                     kind="tlv",
                     direction=direction,
                     tlv_type=t_tag,
+                    occurrences=occurrences[t_tag] if config.method == "paper" else None,
                     endian=endian,
                     t_len=t_len,
                     l_len=l_len,

@@ -31,8 +31,8 @@ def test_rule_counts_cover_all_widths_and_distinguish_message_support() -> None:
 
 
 def test_fired_windows_match_registry_and_keep_both_address_fields() -> None:
-    trace = load_hex_lines("00010002\n00020001\n" * 3 + "00010002", literal=True)
-    config = Config()
+    config = Config(method="legacy", hex_mode="alternate")
+    trace = load_hex_lines("00010002\n00020001\n" * 3 + "00010002", config, literal=True)
     stats = build_rule_stats(trace, config)
     actual = [(h["rule"], h["offset"], h["length"]) for h in stats["hits"]]
     hits = all_hits(trace.messages, config, pairs=trace.pairs, detectors=DEFAULT_RULES)
@@ -82,6 +82,7 @@ def test_stats_are_bound_to_the_analyzed_input() -> None:
 
 def test_stage_stream_contains_each_input_and_output_in_execution_order() -> None:
     request = {
+        "config": {"hex_mode": "alternate"},
         "cmd": "pipeline_trace", "workspace": True,
         "input": {"kind": "upload", "format": "hex", "text": "1100 Read\n1101 Reply\n1102 Write\n1103 Reply"},
     }
@@ -95,10 +96,10 @@ def test_stage_stream_contains_each_input_and_output_in_execution_order() -> Non
     assert result["status"] == "ok"
     starts, ends = lines[::2], lines[1::2]
     assert [s["stage"] for s in starts] == [
-        "load", "boundary", "tagging", "candidates", "stage1", "stage2",
-        "stage1", "stage2", "cluster", "metrics", "overview",
+        "load", "boundary", "tagging", "candidates", "stage1", "stage1",
+        "stage2", "stage2", "cluster", "metrics", "overview",
     ]
-    assert [s["direction"] for s in starts[4:8]] == ["c2s", "c2s", "s2c", "s2c"]
+    assert [s["direction"] for s in starts[4:8]] == ["c2s", "s2c", "c2s", "s2c"]
     for start, end in zip(starts, ends):
         assert "ms" not in start and end["ms"] >= 0
         assert (start["stage"], start["direction"]) == (end["stage"], end["direction"])

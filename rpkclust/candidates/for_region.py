@@ -59,36 +59,43 @@ def generate_for_candidates(
     # Line 5: S = U ∪ F_sparse  (minus checksum bytes)
     S = U | (sparse_bytes - checksum_bytes)
 
-    candidates: List[Candidate] = []
-    num_msgs = len(target_msgs)
-
-    for L in config.fo_lengths_for_candidates:
-        for s in sorted(S):
-            if s + L > boundary_b:
-                continue
-            if s % L != 0:
-                continue
-            if L > 1 and not is_continuous(S, s, L):
-                continue
-
-            values = [m.data[s:s + L] for m in target_msgs if len(m.data) >= s + L]
-            if len(values) != num_msgs:
-                continue
-            # distinct_cnt = len(set(values))
-            # if distinct_cnt <= 1:      # not in paper: drops constant sparse bytes
-            #     continue
-            # max_ratio = config.candidate_max_distinct_ratio
-            # if max_ratio is not None and num_msgs >= 10 and distinct_cnt / num_msgs > max_ratio:
-            #     continue
-
-            candidates.append(Candidate(region="FOR", offset=s, length=L,
-                                        kind="window", direction=direction))
+    candidates = []
+    dropped = {}
+    one_side = []
+    for length in config.fo_lengths_for_candidates:
+        for start in range(boundary_b):
+            end = start + length
+            cause = None
+            if end > boundary_b:
+                cause = "beyond_boundary"
+            elif start % length:
+                cause = "not_aligned"
+            elif not is_continuous(S, start, length):
+                cause = "semantic_exclusion"
+            else:
+                values = [m.data[start:end] for m in target_msgs]
+                distinct = len(set(values))
+                if any(len(v) != length for v in values):
+                    cause = "short_message"
+                elif config.method != "legacy" and distinct == 1:
+                    cause = "constant_window"
+                elif config.candidate_max_distinct_ratio is not None and distinct / len(values) > config.candidate_max_distinct_ratio:
+                    cause = "cardinality"
+                elif distinct > 1:
+                    for side in ("c2s", "s2c"):
+                        if len({v for v, m in zip(values, target_msgs) if m.direction == side}) == 1:
+                            one_side.append([start, length, side])
+            if cause:
+                dropped.setdefault(cause, []).append([start, length])
+            else:
+                candidates.append(Candidate("FOR", start, length, direction=direction))
 
     diagnostics = {
-        "boundary_b": boundary_b,
+        "boundary_b": boundary_b, "removed": dropped, "constant_side": one_side,
+        "overlap_policy": "sparse restores bytes except checksum",
         "excluded_bytes": sorted(effective_excluded),
         "sparse_bytes": sorted(sparse_bytes),
         "available_S": sorted(S),
-        "exclusion_reasons": {k: list(set(v)) for k, v in exclusion_reasons.items()},
+        "exclusion_reasons": {k: sorted(set(v)) for k, v in exclusion_reasons.items()},
     }
     return candidates, diagnostics

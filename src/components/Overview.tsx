@@ -29,9 +29,15 @@ function Traffic({ run }: { run: Run }) {
   const bins = Array.from({ length: Math.ceil(run.messages.length / size) }, (_, i) => {
     const sample = run.messages.slice(i * size, (i + 1) * size);
     const sum = (dir: string) => sample.reduce((s, m) => s + (m.direction === dir ? m.length : 0), 0);
-    return { start: sample[0].id, end: sample.at(-1)!.id, up: sum('c2s'), down: sum('s2c') };
+    return {
+      start: sample[0].id,
+      end: sample.at(-1)!.id,
+      up: sum('c2s'),
+      down: sum('s2c'),
+      unknown: sum('unk'),
+    };
   });
-  const max = Math.max(...bins.map((b) => b.up + b.down));
+  const max = Math.max(...bins.map((b) => b.up + b.down + b.unknown));
   const step = 10 ** Math.floor(Math.log10(max / 4));
   const ceiling = Math.ceil(max / (step * 4)) * step * 4;
 
@@ -46,6 +52,7 @@ function Traffic({ run }: { run: Run }) {
           <i className="size-2 rounded-sm bg-iris" />
           Server → client
         </span>
+        {run.load.per_direction.unk && <span className="text-slate-300">■ Unknown</span>}
         <span className="ml-auto">{size} msg / bar</span>
       </div>
       <div className="relative mt-1 mb-6 ml-12 min-h-40 flex-1">
@@ -64,12 +71,12 @@ function Traffic({ run }: { run: Run }) {
           );
         })}
         <div className="absolute inset-0 flex">
-          {bins.map(({ up, down, start, end }, i) => (
+          {bins.map(({ up, down, unknown, start, end }, i) => (
             <div
               key={i}
               tabIndex={0}
               role="img"
-              aria-label={`Messages ${start} to ${end}, client ${up} bytes, server ${down} bytes`}
+              aria-label={`Messages ${start} to ${end}, client ${up} bytes, server ${down} bytes, unknown ${unknown} bytes`}
               onMouseEnter={() => setActive(i)}
               onMouseLeave={() => setActive(undefined)}
               onFocus={() => setActive(i)}
@@ -78,8 +85,9 @@ function Traffic({ run }: { run: Run }) {
             >
               <div
                 className="flex w-[68%] max-w-12 flex-col justify-end overflow-hidden rounded-t-[3px]"
-                style={{ height: ((up + down) / ceiling) * 100 + '%' }}
+                style={{ height: ((up + down + unknown) / ceiling) * 100 + '%' }}
               >
+                <div className="bg-slate-400" style={{ flex: unknown }} />
                 <div className="bg-iris" style={{ flex: down }} />
                 <div className="bg-mint" style={{ flex: up }} />
               </div>
@@ -96,6 +104,7 @@ function Traffic({ run }: { run: Run }) {
                   <span className="text-mint">C2S · {number(up)} B</span>
                   <br />
                   <span className="text-iris">S2C · {number(down)} B</span>
+                  {unknown > 0 && <div>Unknown · {number(unknown)} B</div>}
                 </div>
               )}
             </div>

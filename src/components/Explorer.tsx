@@ -77,7 +77,7 @@ function Inspect({ run, msg, close }: { run: Run; msg: MessageSummary; close: ()
     try {
       setTrace(
         await api<MessageTraceResponse>(
-          { cmd: 'message_trace', ...requestFor(run.plan), message_id: msg.id },
+          { cmd: 'message_trace', ...requestFor(run.plan), trace_id: run.meta.trace_id, message_id: msg.id },
           controller.current.signal,
         ),
       );
@@ -102,7 +102,16 @@ function Inspect({ run, msg, close }: { run: Run; msg: MessageSummary; close: ()
       <Facts
         items={{
           'Ground truth': msg.label,
-          Session: msg.session_id,
+          Session: msg.session_id < 0 ? null : msg.session_id,
+          'Source rows / frames': msg.source_ids.join(', '),
+          'Unit (zero-based)': msg.unit,
+          'Direction source': msg.direction_source,
+          'Input label': msg.truth.input_label,
+          'Extracted label': msg.truth.extracted,
+          'Label status': msg.truth.reason ?? (msg.truth.disagreement ? 'Disagrees with input' : 'Valid'),
+          Reconstruction: msg.truth.reconstruction,
+          'Reference offset': msg.truth.offset,
+          'Reference mask': msg.truth.mask,
           Timestamp: msg.ts,
           'Keyword offset / size': field(winner(run, msg.direction)),
           'Paired message': peer ? '#' + peer.id : 'Unpaired',
@@ -255,6 +264,7 @@ export function Explorer({
           <option value="">All directions</option>
           <option value="c2s">C2S</option>
           <option value="s2c">S2C</option>
+          <option value="unk">Unknown</option>
         </select>
         {messages && (
           <>

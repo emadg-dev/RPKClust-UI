@@ -14,9 +14,8 @@ from rpkclust.model import Trace
 MAX_UPLOAD = 16 * 1024 * 1024
 
 
-def _validate_hex(text: str) -> bool:
-    """Check each row before the permissive CLI loader can strip or truncate bytes."""
-    synthetic = False
+def _validate_hex(text: str) -> None:
+    """Check each row before loading a user-supplied trace."""
     for number, line in enumerate(text.splitlines(), 1):
         line = line.strip()
         if not line or line.startswith("#"):
@@ -31,29 +30,27 @@ def _validate_hex(text: str) -> bool:
                 raise ValueError(f"Line {number} needs time,src,dst,sport,dport,hex[,label].") from None
             payload = "".join(parts[5].split())
         else:
-            synthetic = True
             tokens = re.sub(r"^[mM]\d+[\s:]+", "", line).split()
             if tokens and not re.fullmatch("[0-9a-fA-F]+", tokens[-1]):
                 tokens.pop()
             payload = "".join(tokens)
         if not payload or len(payload) % 2 or not re.fullmatch("[0-9a-fA-F]+", payload):
             raise ValueError(f"Line {number} needs complete hex bytes, optionally followed by a label.")
-    return synthetic
 
 
-def load_upload(spec: dict, config: Config) -> Tuple[Trace, bool]:
-    """Return parsed messages and whether any endpoints were synthesized."""
+def load_upload(spec: dict, config: Config) -> Tuple[Trace, bytes]:
+    """Validate the upload and retain the original bytes for hashing."""
     fmt = spec.get("format")
     data = (spec["text"].encode("utf-8") if fmt == "hex" and "text" in spec
             else base64.b64decode(spec.get("base64", ""), validate=True))
     if not data or len(data) > MAX_UPLOAD:
         raise ValueError("Choose a non-empty file of at most 16 MiB.")
     if fmt == "pcap":
-        return load_pcap(data, config), False
+        return load_pcap(data, config), data
     if fmt == "csv":
-        return load_csv(data, config, strict=True), True
+        return load_csv(data, config, strict=True), data
     if fmt == "hex":
         text = data.decode("utf-8-sig")
-        synthetic = _validate_hex(text)
-        return load_hex_lines(text, config, literal=True), synthetic
+        _validate_hex(text)
+        return load_hex_lines(text, config, literal=True), data
     raise ValueError("Choose a PCAP, PCAPNG, hex text or CSV file.")

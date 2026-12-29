@@ -4,6 +4,7 @@ export interface DatasetMeta {
   protocol: string;
   file: string;
   packets?: number;
+  duplicate_of?: string | null;
   localFile?: File;
   exists?: boolean;
   file_size_kb?: number;
@@ -17,14 +18,7 @@ export interface SourceMeta {
 }
 
 export type PipelineStageId =
-  | 'load'
-  | 'boundary'
-  | 'tagging'
-  | 'candidates'
-  | 'stage1'
-  | 'stage2'
-  | 'cluster'
-  | 'metrics';
+  'load' | 'boundary' | 'tagging' | 'candidates' | 'stage1' | 'stage2' | 'cluster' | 'metrics';
 
 export type StageStatus = 'ok' | 'error' | 'skipped' | 'warn';
 
@@ -48,6 +42,16 @@ export interface TrueKeyword {
 
 export interface PipelineMeta {
   trace_id: string;
+  sha256: string;
+  id_hash: string;
+  evaluated: number;
+  coverage: number;
+  shortfall: number;
+  available: number;
+  frames?: number;
+  direction_sources: string[];
+  truth_version: string;
+  real_pairs: number;
   source_id: string;
   dataset_id: string;
   protocol: string;
@@ -115,6 +119,7 @@ export interface CandidatesSummary {
   S: number[];
   dropped: Record<string, number>;
   true_in_pool: boolean | null;
+  missing_reason?: string | null;
   for_count: number;
   nfor_count: number;
 }
@@ -145,6 +150,9 @@ export interface Stage1Row {
 
 export interface Stage1Direction {
   top_k: number;
+  method: {
+    pair_ranking?: { c2s: number[]; s2c: number[]; prior: number; posterior: number; rank: number }[];
+  };
   rows: Stage1Row[];
 }
 
@@ -157,6 +165,7 @@ export interface BitsInfo {
 }
 
 export interface Stage2Row {
+  match: 'exact' | 'partial' | 'miss' | null;
   offset: number;
   length: number;
   region: string;
@@ -202,6 +211,10 @@ export interface ConfusionRow {
 }
 
 export interface MetricsSummary {
+  per_direction: Record<
+    string,
+    { homogeneity: number | null; completeness: number | null; v_measure: number | null }
+  >;
   available: boolean;
   homogeneity: number | null;
   completeness: number | null;
@@ -244,7 +257,20 @@ export interface MessageSummary {
   cluster: string;
   label: string | null;
   hex: string;
-  ts: number;
+  ts: number | null;
+  source_ids: number[];
+  unit: number;
+  direction_source: string;
+  truth: {
+    reason: string | null;
+    input_label: string | null;
+    extracted: string | null;
+    disagreement?: boolean;
+    offset?: number;
+    length?: number;
+    reconstruction: string;
+    mask?: number;
+  };
 }
 
 export interface PipelineTraceResponse {

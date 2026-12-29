@@ -3,17 +3,19 @@ Command-line interface for RPKClust.
 Provides run, eval, and bench commands.
 """
 
+from __future__ import annotations
+
 import argparse
-import sys
-import os
+from pathlib import Path
 import json
 import csv
 from rpkclust.config import Config
-from rpkclust.io.loader import load_hex_lines, load_pcap, load_csv
+from rpkclust.eval.ground_truth import PROTOCOL_TRUE_KEYWORDS, prepare_file, run_benchmark_on_pcap
 from rpkclust.pipeline import run_pipeline
 from rpkclust.metrics import compute_metrics
 
-def main():
+def main() -> None:
+    """Run a local analysis or benchmark on the dashboard preparation path."""
     parser = argparse.ArgumentParser(description="RPKClust: Region-Partitioned Keywords Inference for Binary Protocol Reverse")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -35,22 +37,35 @@ def main():
     bench_parser.add_argument("--sizes", nargs="+", type=int, default=[100, 500, 1000], help="Subset sizes")
     bench_parser.add_argument("--out-csv", default="benchmark_results.csv", help="Output CSV path")
 
+    for command in (run_parser, eval_parser, bench_parser):
+        command.add_argument("--protocol", choices=sorted(PROTOCOL_TRUE_KEYWORDS), default="")
+    for command in (run_parser, eval_parser):
+        command.add_argument("--limit", type=int)
     args = parser.parse_args()
 
+    if args.command == "bench":
+        with open(args.out_csv, "w", encoding="utf-8", newline="") as stream:
+            columns = ["file","protocol","requested","available","consumed","evaluated","shortfall",
+                       "sha256","id_hash","boundary_B","homogeneity","completeness","v_measure","timing_sec"]
+            writer = csv.DictWriter(stream, fieldnames=columns, extrasaction="ignore")
+            writer.writeheader()
+            seen = set()
+            for f in sorted(Path(args.dataset_dir).iterdir()):
+                if f.suffix.lower() not in (".pcap",".pcapng",".cap",".csv",".hex",".input",".txt"):
+                    continue
+                proto = args.protocol or f.name.split(".")[0].split("_")[0].lower()
+                if proto not in PROTOCOL_TRUE_KEYWORDS:
+                    proto = ""
+                for size in args.sizes:
+                    row = run_benchmark_on_pcap(str(f), proto, max_messages=size)
+                    key = (row["sha256"], size)
+                    if key not in seen:
+                        writer.writerow(row)
+                        seen.add(key)
+        return
+    cfg = Config.from_json(Path(args.config).read_text(encoding="utf-8")) if getattr(args, "config", None) else Config()
+    trace, meta = prepare_file(args.input, args.protocol, cfg, args.limit)
     if args.command == "run":
-        cfg = Config()
-        if args.config and os.path.exists(args.config):
-            with open(args.config, "r", encoding="utf-8") as f:
-                cfg = Config.from_json(f.read())
-
-        # Load input
-        if args.input.endswith((".pcap", ".pcapng", ".cap")):
-            trace = load_pcap(args.input, cfg)
-        elif args.input.endswith(".csv"):
-            trace = load_csv(args.input, cfg)
-        else:
-            trace = load_hex_lines(args.input, cfg)
-
         print(f"[*] Loaded {len(trace.messages)} messages, {len(trace.pairs)} request-response pairs.")
         result = run_pipeline(trace, cfg, output_dir=args.out)
 
@@ -65,6 +80,8 @@ def main():
                 print(f"[+] Keyword [{d_name}]: {c.region} offset={c.offset}, len={c.length}{type_info} | Posterior P(K=1)={kw.posterior:.4f}")
                 print(f"    p_f={kw.p_f:.4f}, p_bit={kw.p_bit:.4f}, p_offset={kw.p_offset:.4f}")
 
+        Path(args.out, "manifest.json").write_text(json.dumps({**meta, **trace.audit,
+            "timing":result.diagnostics["timing"]}, indent=2), encoding="utf-8")
         num_clusters = len(set(result.clusters.values()))
         print(f"[+] Clustered into {num_clusters} message clusters.")
 
@@ -91,14 +108,6 @@ def main():
             print("=" * 60)
 
     elif args.command == "eval":
-        cfg = Config()
-        if args.input.endswith((".pcap", ".pcapng", ".cap")):
-            trace = load_pcap(args.input, cfg)
-        elif args.input.endswith(".csv"):
-            trace = load_csv(args.input, cfg)
-        else:
-            trace = load_hex_lines(args.input, cfg)
-
         # Load truth labels
         truth_map = {}
         with open(args.truth, "r", encoding="utf-8") as f:
@@ -115,6 +124,9 @@ def main():
         y_true = [truth_map[m_id] for m_id in common_ids]
         y_pred = [result.clusters[m_id] for m_id in common_ids]
 
+        if not common_ids:
+            print("No matching labels. H, C and V unavailable.")
+            return
         h, c, v = compute_metrics(y_true, y_pred)
         print(f"Evaluation over {len(common_ids)} messages:")
         print(f"Homogeneity:  {h:.4f}")

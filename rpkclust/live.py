@@ -24,9 +24,12 @@ def _snapshot(stage: str, result: Any) -> tuple[dict, list[dict]]:
             "Dropped": meta["dropped_by_cleaning"], "Pairs": len(trace.pairs),
             "C2S": directions["c2s"], "S2C": directions["s2c"],
             "Labeled": sum(m.label is not None for m in trace.messages),
-            "Sessions": len({m.session_id for m in trace.messages}),
+            "Sessions": len({m.session_id for m in trace.messages if m.session_id >= 0}),
+            "Requested": meta["requested"], "Available": meta["available"], "Shortfall": meta["shortfall"],
+            "Unknown direction": directions["unk"], "Real endpoint pairs": meta["real_pairs"],
         }, [{"ID": m.id, "Direction": m.direction, "Bytes": len(m.data),
-             "Session": m.session_id, "Label": m.label} for m in trace.messages]
+             "Session": m.session_id if m.session_id >= 0 else None, "Label": m.label,
+             "Source": ",".join(map(str,m.source_ids)), "Unit": m.unit} for m in trace.messages]
     if stage in ("boundary", "tagging"):
         hits = result.hits if stage == "boundary" else result
         facts = {"Detector hits": len(hits), "Distinct rules": len({h.rule for h in hits})}
@@ -35,8 +38,9 @@ def _snapshot(stage: str, result: Any) -> tuple[dict, list[dict]]:
         return facts, [{"Rule": h.rule, "Offset": h.offset, "Bytes": h.length,
                         "Evidence": h.info} for h in hits]
     if stage == "candidates":
-        pool, _ = result
-        return {"Candidates": len(pool), **Counter(c.region for c in pool)}, [
+        pool, diag = result
+        return {"Candidates": len(pool), "Before limit": diag["before_limit"],
+                "Removed by limit": len(diag["removed_by_limit"]), **Counter(c.region for c in pool)}, [
             _field(c) for c in pool
         ]
     if stage == "stage1":
@@ -45,6 +49,8 @@ def _snapshot(stage: str, result: Any) -> tuple[dict, list[dict]]:
              "P(s)": c.p_s, "P(d)": c.p_d, "P(f)": c.p_f} for c in result.ranking
         ]
     if stage == "stage2":
+        if result is None:
+            return {"Ranked": 0, "Keyword": "No evidence"}, []
         facts = {"Ranked": len(result.ranking)}
         if result.ranking:
             facts.update({"Winning offset": result.candidate.offset,

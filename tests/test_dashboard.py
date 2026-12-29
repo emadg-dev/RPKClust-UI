@@ -27,12 +27,16 @@ def test_upload_csv_keeps_supplied_labels_and_direction() -> None:
     assert [m["label"] for m in run["messages"]] == ["Read", None, "Write"]
     assert [m["paired_id"] for m in run["messages"]] == [None, 2, 1]
     assert sum(c["size"] for c in run["metrics"]["per_cluster"]) == 2
-    assert upload("csv", data, protocol="modbus")["status"] == "error"
+    extracted = upload("csv", data, protocol="modbus")
+    assert extracted["messages"][0]["truth"]["input_label"] == "Read"
+    assert extracted["messages"][0]["truth"]["reason"] == "invalid_mbap"
+    assert extracted["metrics"]["v_measure"] is None
     json.dumps(run, allow_nan=False)
 
 
 def test_limit_recomputes_pairs_and_capture_span() -> None:
-    run = upload("hex", b"00 01\n0002\n0003\n0004", max_messages=3)
+    run = process_request({"cmd":"pipeline_trace", "workspace":True, "config":{"hex_mode":"alternate"},
+                           "input":{"kind":"upload","format":"hex","text":"0001\n0002\n0003\n0004","max_messages":3}})
     assert run["load"]["n_raw"] == 4
     assert run["load"]["capture_range"] == [1000, 1000.2]
     assert run["load"]["paired_ratio"] == 2 / 3
@@ -42,7 +46,7 @@ def test_limit_recomputes_pairs_and_capture_span() -> None:
 
 
 def test_smb_filter_reindexes_pairs_after_cleaning() -> None:
-    run = upload("hex", b"00\n01\nff534d4202\nff534d4203", protocol="smb")
+    run = upload("csv", b"direction,hex\n0,00\n1,01\n0,ff534d4202\n1,ff534d4203", protocol="smb")
     assert run["load"]["dropped_by_cleaning"] == 2
     assert [m["paired_id"] for m in run["messages"]] == [1, 0]
     assert [m["label"] for m in run["messages"]] == ["02", "03"]
@@ -126,7 +130,7 @@ def test_workspace_uses_exact_dataset_and_backend_defaults() -> None:
 def test_message_trace_and_run_agree_on_message_identity() -> None:
     spec = {"kind": "upload", "format": "hex", "text": "0001 Read\n0002 Reply"}
     info = process_request({"cmd": "message_trace", "input": spec, "message_id": 1})
-    assert info["message"]["paired_id"] == 0
+    assert info["message"]["paired_id"] is None
     assert info["message"]["hex"] == "0002"
 
 

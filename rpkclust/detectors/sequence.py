@@ -38,6 +38,8 @@ class SequenceDetector:
                     )
 
             # Also check per-direction monotonic sequence
+            if ctx.config.method != "legacy":
+                continue
             for direction in ("c2s", "s2c"):
                 dir_indices = [idx for idx in order if ctx.messages[idx].direction == direction]
                 if len(dir_indices) >= 3:

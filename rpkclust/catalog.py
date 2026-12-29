@@ -4,8 +4,14 @@ Organizes datasets from NetPlier benchmark, Real ICS Traffic, and BinaryInferno 
 covering 9 supported protocols (Modbus, DNP3, DHCP, TFTP, NTP, SMB, SMB2, BGP, MAVLink).
 """
 
+from __future__ import annotations
+
+import hashlib
 import os
-from typing import Dict, List, Any, Optional
+from pathlib import Path
+from rpkclust.eval.ground_truth import PAPER_B, field_spec
+from rpkclust.io.loader import _frames
+from typing import Dict, Any, Optional
 
 SOURCES = {
     "netplier": {
@@ -26,9 +32,6 @@ SOURCES = {
                 "category": "SCADA / Industrial",
                 "packets": 100,
                 "header_len": 8,
-                "keyword_field": "Function Code (offset 7, 1B)",
-                "true_keyword": {"offset": 7, "length": 1, "region": "FOR", "name": "Function Code"},
-                "expected_B": 8,
                 "description": "Standard Modbus TCP request/response frames querying holding registers and coils."
             },
             {
@@ -39,9 +42,6 @@ SOURCES = {
                 "category": "Electric Utility SCADA",
                 "packets": 114,
                 "header_len": 13,
-                "keyword_field": "Application Function Code (offset 12, 1B)",
-                "true_keyword": {"offset": 12, "length": 1, "region": "FOR", "name": "Application Function Code"},
-                "expected_B": 12,
                 "description": "Distributed Network Protocol 3 telemetry and control between master and outstation RTUs."
             },
             {
@@ -52,9 +52,6 @@ SOURCES = {
                 "category": "Network Infrastructure",
                 "packets": 100,
                 "header_len": 240,
-                "keyword_field": "Message Type Option 53 (offset 242, 1B)",
-                "true_keyword": {"offset": 242, "length": 1, "region": "FOR", "name": "DHCP Option 53 (Msg Type)"},
-                "expected_B": 240,
                 "description": "Dynamic Host Configuration Protocol discover/offer/request/ack exchanges."
             },
             {
@@ -65,9 +62,6 @@ SOURCES = {
                 "category": "File Transfer",
                 "packets": 100,
                 "header_len": 2,
-                "keyword_field": "Opcode (offset 0, 2B)",
-                "true_keyword": {"offset": 0, "length": 2, "region": "FOR", "name": "Opcode"},
-                "expected_B": 1,
                 "description": "Trivial File Transfer Protocol RRQ, WRQ, DATA, ACK, and ERROR message packets."
             },
             {
@@ -78,9 +72,6 @@ SOURCES = {
                 "category": "Time Synchronization",
                 "packets": 100,
                 "header_len": 48,
-                "keyword_field": "Mode (offset 0, bits 5-7)",
-                "true_keyword": {"offset": 0, "length": 1, "bits": (5, 7), "name": "Mode (bits 5-7)"},
-                "expected_B": 48,
                 "description": "Network Time Protocol packets with client, server, and symmetric active synchronization modes."
             },
             {
@@ -91,9 +82,6 @@ SOURCES = {
                 "category": "Storage / File Sharing",
                 "packets": 100,
                 "header_len": 32,
-                "keyword_field": "SMB Command (offset 8, 1B)",
-                "true_keyword": {"offset": 8, "length": 1, "region": "FOR", "name": "SMB Command"},
-                "expected_B": 32,
                 "description": "Server Message Block version 1 commands (Negotiate, Session Setup, Tree Connect, Trans2)."
             },
             {
@@ -104,9 +92,6 @@ SOURCES = {
                 "category": "Storage / File Sharing",
                 "packets": 100,
                 "header_len": 64,
-                "keyword_field": "SMB2 Command (offset 16, 2B)",
-                "true_keyword": {"offset": 16, "length": 2, "region": "FOR", "name": "SMB2 Command"},
-                "expected_B": 64,
                 "description": "SMBv2 multi-credit protocol commands including Create, Close, Read, Write, and Ioctl."
             }
         ]
@@ -128,11 +113,8 @@ SOURCES = {
                 "protocol": "modbus",
                 "file": "data/icsreal/modbus.pcap",
                 "category": "SCADA / Industrial",
-                "packets": 4901,
+                "packets": 39971,
                 "header_len": 8,
-                "keyword_field": "Function Code (offset 7, 1B)",
-                "true_keyword": {"offset": 7, "length": 1, "region": "FOR", "name": "Function Code"},
-                "expected_B": 8,
                 "description": "Real Modbus TCP traffic with diverse function codes from ICS-Security-Tools."
             },
             {
@@ -141,11 +123,8 @@ SOURCES = {
                 "protocol": "dnp3",
                 "file": "data/icsreal/dnp3.pcap",
                 "category": "Electric Utility SCADA",
-                "packets": 198,
+                "packets": 214,
                 "header_len": 13,
-                "keyword_field": "Application Function Code (offset 12, 1B)",
-                "true_keyword": {"offset": 12, "length": 1, "region": "FOR", "name": "Application Function Code"},
-                "expected_B": 13,
                 "description": "Real DNP3 telemetry and control traffic between master and outstation RTUs."
             },
             {
@@ -156,9 +135,6 @@ SOURCES = {
                 "category": "Network Infrastructure",
                 "packets": 100,
                 "header_len": 240,
-                "keyword_field": "Message Type Option 53 (offset 242, 1B)",
-                "true_keyword": {"offset": 242, "length": 1, "region": "FOR", "name": "DHCP Option 53 (Msg Type)"},
-                "expected_B": 245,
                 "description": "Real DHCP discover/offer/request/ack exchanges."
             },
             {
@@ -169,9 +145,6 @@ SOURCES = {
                 "category": "File Transfer",
                 "packets": 100,
                 "header_len": 2,
-                "keyword_field": "Opcode (offset 0, 2B)",
-                "true_keyword": {"offset": 0, "length": 2, "region": "FOR", "name": "Opcode"},
-                "expected_B": 2,
                 "description": "Real TFTP RRQ, WRQ, DATA, ACK, and ERROR message packets."
             },
             {
@@ -182,9 +155,6 @@ SOURCES = {
                 "category": "Time Synchronization",
                 "packets": 100,
                 "header_len": 48,
-                "keyword_field": "Mode (offset 0, bits 5-7)",
-                "true_keyword": {"offset": 0, "length": 1, "bits": (5, 7), "name": "Mode (bits 5-7)"},
-                "expected_B": 48,
                 "description": "Real NTP packets with client, server, and symmetric active synchronization modes."
             },
             {
@@ -195,9 +165,6 @@ SOURCES = {
                 "category": "Storage / File Sharing",
                 "packets": 100,
                 "header_len": 32,
-                "keyword_field": "SMB Command (offset 8, 1B)",
-                "true_keyword": {"offset": 8, "length": 1, "region": "FOR", "name": "SMB Command"},
-                "expected_B": 39,
                 "description": "Real SMBv1 commands (Negotiate, Session Setup, Tree Connect, Trans2)."
             },
             {
@@ -208,9 +175,6 @@ SOURCES = {
                 "category": "Storage / File Sharing",
                 "packets": 100,
                 "header_len": 64,
-                "keyword_field": "SMB2 Command (offset 16, 2B)",
-                "true_keyword": {"offset": 16, "length": 2, "region": "FOR", "name": "SMB2 Command"},
-                "expected_B": 70,
                 "description": "Real SMBv2 multi-credit protocol commands including Create, Close, Read, Write, and Ioctl."
             }
         ]
@@ -233,9 +197,6 @@ SOURCES = {
                 "category": "Routing / BGP",
                 "packets": 100,
                 "header_len": 19,
-                "keyword_field": "BGP Message Type (offset 18, 1B)",
-                "true_keyword": {"offset": 18, "length": 1, "region": "FOR", "name": "BGP Type"},
-                "expected_B": 19,
                 "description": "BGP Open, Update, Notification, Keepalive messages."
             },
             {
@@ -246,9 +207,6 @@ SOURCES = {
                 "category": "Network Infrastructure",
                 "packets": 100,
                 "header_len": 240,
-                "keyword_field": "Message Type Option 53 (offset 242, 1B)",
-                "true_keyword": {"offset": 242, "length": 1, "region": "FOR", "name": "DHCP Option 53 (Msg Type)"},
-                "expected_B": 240,
                 "description": "DHCP discover/offer/request/ack exchanges."
             },
             {
@@ -259,9 +217,6 @@ SOURCES = {
                 "category": "Electric Utility SCADA",
                 "packets": 100,
                 "header_len": 13,
-                "keyword_field": "Application Function Code (offset 12, 1B)",
-                "true_keyword": {"offset": 12, "length": 1, "region": "FOR", "name": "Application Function Code"},
-                "expected_B": 12,
                 "description": "DNP3 telemetry and control between master and outstation RTUs."
             },
             {
@@ -272,9 +227,6 @@ SOURCES = {
                 "category": "UAV / Robotics",
                 "packets": 100,
                 "header_len": 8,
-                "keyword_field": "Message ID (offset 5-6, 2B little-endian for v2, 1B for v1)",
-                "true_keyword": {"offset": 5, "length": 1, "region": "FOR", "name": "MAVLink Msg ID (v1)"},
-                "expected_B": 8,
                 "description": "MAVLink v1/v2 messages from UAV telemetry."
             },
             {
@@ -285,9 +237,6 @@ SOURCES = {
                 "category": "SCADA / Industrial",
                 "packets": 100,
                 "header_len": 8,
-                "keyword_field": "Function Code (offset 7, 1B)",
-                "true_keyword": {"offset": 7, "length": 1, "region": "FOR", "name": "Function Code"},
-                "expected_B": 8,
                 "description": "Modbus TCP request/response frames querying holding registers and coils."
             },
             {
@@ -298,9 +247,6 @@ SOURCES = {
                 "category": "Time Synchronization",
                 "packets": 100,
                 "header_len": 48,
-                "keyword_field": "Mode (offset 0, bits 5-7)",
-                "true_keyword": {"offset": 0, "length": 1, "bits": (5, 7), "name": "Mode (bits 5-7)"},
-                "expected_B": 48,
                 "description": "NTP packets with client, server, and symmetric active modes."
             },
             # BinaryInferno SMB has no NetBIOS header
@@ -312,9 +258,6 @@ SOURCES = {
                 "category": "Storage / File Sharing",
                 "packets": 100,
                 "header_len": 28,
-                "keyword_field": "SMB Command (offset 4, 1B)",
-                "true_keyword": {"offset": 4, "length": 1, "region": "FOR", "name": "SMB Command"},
-                "expected_B": 28,
                 "description": "SMBv1 commands (Negotiate, Session Setup, Tree Connect, Trans2)."
             },
             # BinaryInferno SMB has no NetBIOS header
@@ -327,9 +270,6 @@ SOURCES = {
                 "category": "Storage / File Sharing",
                 "packets": 100,
                 "header_len": 60,
-                "keyword_field": "SMB2 Command (offset 12, 2B)",
-                "true_keyword": {"offset": 12, "length": 2, "region": "FOR", "name": "SMB2 Command"},
-                "expected_B": 60,
                 "description": "SMBv2 multi-credit protocol commands."
             },
             {
@@ -340,9 +280,6 @@ SOURCES = {
                 "category": "Routing / BGP",
                 "packets": 500,
                 "header_len": 19,
-                "keyword_field": "BGP Message Type (offset 18, 1B)",
-                "true_keyword": {"offset": 18, "length": 1, "region": "FOR", "name": "BGP Type"},
-                "expected_B": 19,
                 "description": "BGP Open, Update, Notification, Keepalive messages."
             },
             {
@@ -353,9 +290,6 @@ SOURCES = {
                 "category": "Network Infrastructure",
                 "packets": 500,
                 "header_len": 240,
-                "keyword_field": "Message Type Option 53 (offset 242, 1B)",
-                "true_keyword": {"offset": 242, "length": 1, "region": "FOR", "name": "DHCP Option 53 (Msg Type)"},
-                "expected_B": 240,
                 "description": "DHCP discover/offer/request/ack exchanges."
             },
             {
@@ -366,9 +300,6 @@ SOURCES = {
                 "category": "Electric Utility SCADA",
                 "packets": 500,
                 "header_len": 13,
-                "keyword_field": "Application Function Code (offset 12, 1B)",
-                "true_keyword": {"offset": 12, "length": 1, "region": "FOR", "name": "Application Function Code"},
-                "expected_B": 12,
                 "description": "DNP3 telemetry and control between master and outstation RTUs."
             },
             {
@@ -379,9 +310,6 @@ SOURCES = {
                 "category": "UAV / Robotics",
                 "packets": 500,
                 "header_len": 8,
-                "keyword_field": "Message ID (offset 5-6, 2B little-endian for v2, 1B for v1)",
-                "true_keyword": {"offset": 5, "length": 1, "region": "FOR", "name": "MAVLink Msg ID (v1)"},
-                "expected_B": 8,
                 "description": "MAVLink v1/v2 messages from UAV telemetry."
             },
             {
@@ -392,9 +320,6 @@ SOURCES = {
                 "category": "SCADA / Industrial",
                 "packets": 500,
                 "header_len": 8,
-                "keyword_field": "Function Code (offset 7, 1B)",
-                "true_keyword": {"offset": 7, "length": 1, "region": "FOR", "name": "Function Code"},
-                "expected_B": 8,
                 "description": "Modbus TCP request/response frames querying holding registers and coils."
             },
             {
@@ -405,9 +330,6 @@ SOURCES = {
                 "category": "Time Synchronization",
                 "packets": 500,
                 "header_len": 48,
-                "keyword_field": "Mode (offset 0, bits 5-7)",
-                "true_keyword": {"offset": 0, "length": 1, "bits": (5, 7), "name": "Mode (bits 5-7)"},
-                "expected_B": 48,
                 "description": "NTP packets with client, server, and symmetric active modes."
             },
             # BinaryInferno SMB has no NetBIOS header
@@ -419,9 +341,6 @@ SOURCES = {
                 "category": "Storage / File Sharing",
                 "packets": 500,
                 "header_len": 28,
-                "keyword_field": "SMB Command (offset 4, 1B)",
-                "true_keyword": {"offset": 4, "length": 1, "region": "FOR", "name": "SMB Command"},
-                "expected_B": 28,
                 "description": "SMBv1 commands (Negotiate, Session Setup, Tree Connect, Trans2)."
             },
             # BinaryInferno SMB has no NetBIOS header
@@ -433,9 +352,6 @@ SOURCES = {
                 "category": "Storage / File Sharing",
                 "packets": 500,
                 "header_len": 60,
-                "keyword_field": "SMB2 Command (offset 12, 2B)",
-                "true_keyword": {"offset": 12, "length": 2, "region": "FOR", "name": "SMB2 Command"},
-                "expected_B": 60,
                 "description": "SMBv2 multi-credit protocol commands."
             },
             {
@@ -446,9 +362,6 @@ SOURCES = {
                 "category": "Routing / BGP",
                 "packets": 1000,
                 "header_len": 19,
-                "keyword_field": "BGP Message Type (offset 18, 1B)",
-                "true_keyword": {"offset": 18, "length": 1, "region": "FOR", "name": "BGP Type"},
-                "expected_B": 19,
                 "description": "BGP Open, Update, Notification, Keepalive messages."
             },
             {
@@ -459,9 +372,6 @@ SOURCES = {
                 "category": "Network Infrastructure",
                 "packets": 1000,
                 "header_len": 240,
-                "keyword_field": "Message Type Option 53 (offset 242, 1B)",
-                "true_keyword": {"offset": 242, "length": 1, "region": "FOR", "name": "DHCP Option 53 (Msg Type)"},
-                "expected_B": 240,
                 "description": "DHCP discover/offer/request/ack exchanges."
             },
             {
@@ -472,9 +382,6 @@ SOURCES = {
                 "category": "Electric Utility SCADA",
                 "packets": 1000,
                 "header_len": 13,
-                "keyword_field": "Application Function Code (offset 12, 1B)",
-                "true_keyword": {"offset": 12, "length": 1, "region": "FOR", "name": "Application Function Code"},
-                "expected_B": 12,
                 "description": "DNP3 telemetry and control between master and outstation RTUs."
             },
             {
@@ -485,9 +392,6 @@ SOURCES = {
                 "category": "UAV / Robotics",
                 "packets": 1000,
                 "header_len": 8,
-                "keyword_field": "Message ID (offset 5-6, 2B little-endian for v2, 1B for v1)",
-                "true_keyword": {"offset": 5, "length": 1, "region": "FOR", "name": "MAVLink Msg ID (v1)"},
-                "expected_B": 8,
                 "description": "MAVLink v1/v2 messages from UAV telemetry."
             },
             {
@@ -498,9 +402,6 @@ SOURCES = {
                 "category": "SCADA / Industrial",
                 "packets": 1000,
                 "header_len": 8,
-                "keyword_field": "Function Code (offset 7, 1B)",
-                "true_keyword": {"offset": 7, "length": 1, "region": "FOR", "name": "Function Code"},
-                "expected_B": 8,
                 "description": "Modbus TCP request/response frames querying holding registers and coils."
             },
             {
@@ -511,9 +412,6 @@ SOURCES = {
                 "category": "Time Synchronization",
                 "packets": 1000,
                 "header_len": 48,
-                "keyword_field": "Mode (offset 0, bits 5-7)",
-                "true_keyword": {"offset": 0, "length": 1, "bits": (5, 7), "name": "Mode (bits 5-7)"},
-                "expected_B": 48,
                 "description": "NTP packets with client, server, and symmetric active modes."
             },
             # BinaryInferno SMB has no NetBIOS header
@@ -525,9 +423,6 @@ SOURCES = {
                 "category": "Storage / File Sharing",
                 "packets": 1000,
                 "header_len": 28,
-                "keyword_field": "SMB Command (offset 4, 1B)",
-                "true_keyword": {"offset": 4, "length": 1, "region": "FOR", "name": "SMB Command"},
-                "expected_B": 28,
                 "description": "SMBv1 commands (Negotiate, Session Setup, Tree Connect, Trans2)."
             },
             {
@@ -538,9 +433,6 @@ SOURCES = {
                 "category": "Storage / File Sharing",
                 "packets": 1000,
                 "header_len": 64,
-                "keyword_field": "SMB2 Command (offset 16, 2B)",
-                "true_keyword": {"offset": 16, "length": 2, "region": "FOR", "name": "SMB2 Command"},
-                "expected_B": 64,
                 "description": "SMBv2 multi-credit protocol commands."
             }
     ]
@@ -548,9 +440,17 @@ SOURCES = {
 }
 
 
+for _source in SOURCES.values():
+    for _d in _source["datasets"]:
+        _p = _d["protocol"]
+        _d["true_keyword"] = field_spec(_p, 0 if _source["id"] == "binaryinferno" else 4)
+        _d["keyword_field"] = _d["true_keyword"]["name"]
+        _d["expected_B"] = PAPER_B.get(_p, (None,))[0]
+
+
 def get_catalog() -> Dict[str, Any]:
     """Return all sources and their datasets with live file status."""
-    catalog = {}
+    catalog, originals = {}, {}
     for src_id, src in SOURCES.items():
         src_copy = dict(src)
         datasets = []
@@ -559,6 +459,14 @@ def get_catalog() -> Dict[str, Any]:
             file_path = d["file"]
             d_copy["exists"] = os.path.exists(file_path)
             d_copy["file_size_kb"] = round(os.path.getsize(file_path) / 1024, 1) if os.path.exists(file_path) else 0
+            if d_copy["exists"]:
+                data = Path(file_path).read_bytes()
+                digest = hashlib.sha256(data).hexdigest()
+                d_copy["sha256"] = digest
+                d_copy["duplicate_of"] = originals.get(digest)
+                originals.setdefault(digest, file_path)
+                d_copy["packets"] = (sum(1 for _ in _frames(data)) if file_path.endswith(".pcap")
+                                     else sum(bool(l.strip()) for l in data.splitlines()))
             datasets.append(d_copy)
         src_copy["datasets"] = datasets
         catalog[src_id] = src_copy
@@ -566,13 +474,9 @@ def get_catalog() -> Dict[str, Any]:
 
 def resolve_dataset(source_id: Optional[str], dataset_id: Optional[str]) -> Optional[Dict[str, Any]]:
     """Find dataset by source_id and dataset_id, or search across sources."""
-    if source_id and source_id in SOURCES:
-        for d in SOURCES[source_id]["datasets"]:
-            if d["id"] == dataset_id or d["protocol"] == dataset_id:
-                return d
-    
-    for src in SOURCES.values():
+    sources = [SOURCES[source_id]] if source_id in SOURCES else ([] if source_id else SOURCES.values())
+    for src in sources:
         for d in src["datasets"]:
-            if d["id"] == dataset_id or d["protocol"] == dataset_id:
+            if d["id"] == dataset_id:
                 return d
     return None

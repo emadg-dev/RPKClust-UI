@@ -6,18 +6,19 @@ two-stage inference, and clustering.
 
 from __future__ import annotations
 
+from dataclasses import replace
 import time
 import os
 import json
 import traceback
 from typing import List, Optional, Dict, Any, Tuple, Callable
-from rpkclust.detectors.registry import BOUNDARY_RULES
-from rpkclust.model import Message, Pair, Trace, BoundaryResult, Candidate, KeywordResult, Result, PipelineCapture
+from rpkclust.detectors.registry import BOUNDARY_RULES, get_detectors
+from rpkclust.model import Trace, BoundaryResult, Candidate, KeywordResult, Result, PipelineCapture
 from rpkclust.config import Config
 from rpkclust.boundary import find_boundary
 from rpkclust.candidates import generate_candidates
 from rpkclust.constraints.stage1 import evaluate_stage1
-from rpkclust.constraints.stage2 import evaluate_stage2
+from rpkclust.constraints.stage2 import evaluate_stage2, rank_pairs
 from rpkclust.cluster import cluster_messages
 from rpkclust.metrics import evaluate_clusters_against_messages
 
@@ -129,23 +130,35 @@ def run_pipeline(
     if "c2s" not in present_dirs and "s2c" not in present_dirs:
         directions_to_run = ["both"]
 
+    shared = {}
+    pair_ranking = []
+
+    def select(direction: str) -> Optional[KeywordResult]:
+        nonlocal pair_ranking
+        if direction == "c2s" and "s2c" in stage1_results and config.method == "paper":
+            shared["joint"], pair_ranking = rank_pairs(messages, stage1_results, candidates, config)
+        if direction in shared.get("joint", {}):
+            return shared["joint"][direction]
+        return evaluate_stage2(messages, stage1_results[direction], config, direction)
+
     inference_complete = False
     if cand_boundary is not None:
         for d in directions_to_run:
             s1 = run_stage(
                 "stage1", evaluate_stage1,
                 messages=messages, candidates=candidates,
-                boundary_b=boundary.B, config=config, pairs=pairs, direction=d,
+                boundary_b=boundary.B, config=config, pairs=pairs, direction=d, shared=shared,
             )
             if s1 is None:
                 break
             stage1_results[d] = s1
 
-            kw = run_stage(
-                "stage2", evaluate_stage2,
-                messages=messages, stage1_result=s1, config=config, direction=d,
-            )
-            if kw is None:
+        for d in directions_to_run:
+            if "stage1" in errors:
+                break
+            kw = run_stage("stage2", select, direction=d)
+            stage1_results[d] = replace(stage1_results[d], details={**stage1_results[d].details, "pair_ranking":pair_ranking})
+            if "stage2" in errors:
                 break
             stage2_results[d] = kw
             keywords[d] = kw
@@ -156,7 +169,7 @@ def run_pipeline(
     clusters: Dict[int, str] = {}
     metrics: Tuple[Optional[float], Optional[float], Optional[float]] = (None, None, None)
     if inference_complete:
-        clusters = run_stage("cluster", cluster_messages, messages, keywords)
+        clusters = run_stage("cluster", cluster_messages, messages, keywords, config.cluster_label_mode)
         metrics = run_stage(
             "metrics", evaluate_clusters_against_messages, messages, clusters
         )
@@ -182,6 +195,7 @@ def run_pipeline(
         },
         "boundary_b": boundary.B if boundary is not None else 0,
         "min_len": boundary.min_len if boundary is not None else 0,
+        "detector_order": {d.name: d.lengths for d in get_detectors(config)},
         "hits_count": len(boundary.hits) if boundary is not None else 0,
         "candidates_count": len(candidates),
         "metrics": {
@@ -190,7 +204,7 @@ def run_pipeline(
             "v_measure": v,
         },
         "cand_diagnostics": cand_diagnostics,
-        "directions": directions_to_run,
+        "directions": directions_to_run, "pair_ranking": pair_ranking,
     }
 
     capture_obj: Optional[PipelineCapture] = None
@@ -251,7 +265,9 @@ def run_pipeline(
         with open(os.path.join(output_dir, "keywords.json"), "w", encoding="utf-8") as f:
             kw_dump = {}
             for d_name, kw_res in keywords.items():
-                if kw_res:
+                if not kw_res:
+                    kw_dump[d_name] = None
+                else:
                     kw_dump[d_name] = {
                         "offset": kw_res.candidate.offset,
                         "length": kw_res.candidate.length,

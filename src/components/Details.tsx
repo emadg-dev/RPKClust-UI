@@ -25,8 +25,8 @@ const titles: Record<Detail, string> = {
 function Ranking({ run }: { run: Run }) {
   const directions = Object.keys(run.load.per_direction);
   const [dir, setDir] = useState(directions[0]);
-  const first = run.stage1[dir];
-  const second = run.stage2[dir];
+  const first = run.stage1[dir] ?? run.stage1.both;
+  const second = run.stage2[dir] ?? run.stage2.both;
   const top = winner(run, dir);
   return (
     <>
@@ -42,16 +42,35 @@ function Ranking({ run }: { run: Run }) {
           </button>
         ))}
       </div>
-      {!top && <Alert>No ranked keyword for this direction. The engine may assign fallback clusters.</Alert>}
+      {!top && <Alert>No ranked keyword for this direction. These messages are unclassified.</Alert>}
       <Facts
         items={{
           'Inferred offset / size': field(top),
           'Reference offset / size': field(run.meta.true_keyword),
           'Reference in pool':
             run.candidates.true_in_pool == null ? '—' : run.candidates.true_in_pool ? 'Yes' : 'No',
-          'FOR / NFOR candidates': `${run.candidates.for_count} / ${run.candidates.nfor_count}`,
+          'Reference match': top?.match,
+          'Exclusion reason': run.candidates.missing_reason,
+          'Removed by limit': run.candidates.dropped.candidate_limit,
+          'FOR / NFOR before limit': `${run.candidates.for_count} / ${run.candidates.nfor_count}`,
         }}
       />
+      {!!first?.method.pair_ranking?.length && (
+        <details>
+          <summary>Paired keys · {String(run.plan.config.pair_mode)}</summary>
+          <Grid headers={['C2S', 'S2C', 'Stage 1 rank', 'Prior', 'Joint score']}>
+            {first.method.pair_ranking.map((p) => (
+              <tr key={p.rank}>
+                <td>{p.c2s.join('/')}</td>
+                <td>{p.s2c.join('/')}</td>
+                <td>#{p.rank}</td>
+                <td>{percent(p.prior)}</td>
+                <td>{percent(p.posterior)}</td>
+              </tr>
+            ))}
+          </Grid>
+        </details>
+      )}
       <h2>Stage 2 · Final ranking</h2>
       <Grid headers={['Rank', 'Field', 'Region', 'Stage 1', 'P(bit)', 'P(offset)', 'Posterior']}>
         {second?.rows.map((r) => (
@@ -70,9 +89,8 @@ function Ranking({ run }: { run: Run }) {
         ))}
       </Grid>
       <p className="text-xs leading-5 text-muted">
-        Offsets start at zero. Reference matches check offset and length only. TLV positions describe observed
-        fields and can vary across messages. Posterior is a model score. Use cluster quality to check against
-        labels.
+        Offsets start at zero. Masked fields count as partial matches. TLV positions describe observed fields
+        and can vary across messages. Posterior is a model score. Use cluster quality to check against labels.
       </p>
       <div className="divide-y divide-edge">
         <details>
@@ -165,12 +183,18 @@ export function Details({
               'Parsed payloads': number(load.n_raw),
               'Removed by cleaning': load.dropped_by_cleaning,
               'Modbus payloads shortened': load.cleaning_info.modbus_truncated ?? 0,
-              'Excluded by limit': load.n_raw - load.dropped_by_cleaning - meta.n_messages,
+              'Excluded by limit': meta.available - meta.n_messages,
               'Analyzed / requested': `${meta.n_messages} / ${plan.limit}`,
               Sessions: load.sessions,
               'Request–response pairs': pairs,
               'Paired messages': percent(load.paired_ratio),
-              'Direction mode': String(plan.config.direction_mode),
+              'Direction source': meta.direction_sources.join(', '),
+              'Pairs with real endpoints': meta.real_pairs,
+              Shortfall: meta.shortfall,
+              'Captured frames': meta.frames,
+              'Truth version': meta.truth_version,
+              'File SHA-256': meta.sha256,
+              'Selected IDs SHA-256': meta.id_hash,
               'Labeled messages': labeled(run),
             }}
           />
@@ -217,7 +241,8 @@ export function Details({
             items={{
               'First NFOR offset': boundary.B,
               'Shortest message': boundary.min_len + ' B',
-              'Catalog boundary': boundary.true_B,
+              'Table 2 reference B': boundary.true_B,
+              'Signed error': boundary.true_B == null ? null : boundary.B - boundary.true_B,
               'Semantic tags': tagging.n_hits,
               'Eligible offsets': candidates.S.join(', ') || 'None',
               'Rescued offsets': candidates.rescued.join(', ') || 'None',
@@ -251,6 +276,7 @@ export function Details({
                   ? 'Input labels'
                   : meta.protocol.toUpperCase() + ' extraction rules',
               'Reference field': meta.true_keyword?.name,
+              'Label coverage': percent(meta.coverage),
               'Labeled / analyzed': `${labeled(run)} / ${meta.n_messages}`,
               Homogeneity: percent(metrics.homogeneity),
               Completeness: percent(metrics.completeness),
@@ -270,6 +296,18 @@ export function Details({
           )}
           {metrics.available && (
             <>
+              <Grid headers={['Direction', 'Homogeneity', 'Completeness', 'V-measure']}>
+                {Object.entries(metrics.per_direction).map(([d, m]) => (
+                  <tr key={d}>
+                    <td>
+                      <Direction dir={d} />
+                    </td>
+                    <td>{percent(m.homogeneity)}</td>
+                    <td>{percent(m.completeness)}</td>
+                    <td>{percent(m.v_measure)}</td>
+                  </tr>
+                ))}
+              </Grid>
               <h2>Most frequent cluster and label pairs</h2>
               <Grid headers={['Cluster', 'Class', 'Messages']}>
                 {metrics.confusion.map((r, i) => (

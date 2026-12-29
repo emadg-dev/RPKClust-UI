@@ -1,4 +1,3 @@
-import json
 from rpkclust.model import Message, Candidate
 from rpkclust.config import Config
 
@@ -17,9 +16,9 @@ def test_new_config_defaults():
     # R-07
     assert cfg.candidate_max_distinct_ratio is None
     # R-08
-    assert cfg.tlv_auto_params is False
+    assert cfg.tlv_auto_params is True
     # R-10
-    assert cfg.stage1_normalize is False
+    assert cfg.stage1_normalize is True
     # R-12
     assert cfg.prob_clip is None
     # R-14

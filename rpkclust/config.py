@@ -3,12 +3,20 @@ Configuration module for RPKClust.
 Single source of truth for all parameters, thresholds, and options.
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass, field, asdict
 import json
 from typing import Tuple, List, Dict, Any, Optional
 
 @dataclass
 class Config:
+    method: str = "paper"  # paper | legacy
+    hex_mode: str = "unknown"  # unknown | alternate
+    message_unit: str = "frame"  # frame | application
+    modbus_label: str = "raw"  # raw | base
+    pair_mode: str = "joint"  # joint | independent
+
     # FOR candidate generation window sizes
     fo_lengths_for_candidates: Tuple[int, ...] = (1, 2, 4)
 
@@ -16,7 +24,7 @@ class Config:
     candidate_max_distinct_ratio: Optional[float] = None
 
     # NFOR TLV parameters
-    # When tlv_auto_params=False (default), use fixed tlv_t_len / tlv_l_len / tlv_endian
+    # When tlv_auto_params=False, use fixed tlv_t_len / tlv_l_len / tlv_endian
     # When True, grid search over tlv_t_lens / tlv_l_lens / tlv_endians
     tlv_auto_params: bool = True
     tlv_t_len: int = 1
@@ -32,7 +40,6 @@ class Config:
 
     # Semantic Detectors
     const_max_len: int = 8
-    seq_match_ratio: float = 1.0
     timestamp_slack_s: float = 86400.0
     sparse_ratio: float = 0.02
     address_corr_threshold: float = -0.8
@@ -48,9 +55,6 @@ class Config:
     ])
 
     # Boundary detection
-    boundary_per_direction: bool = False
-    boundary_require_contiguous: bool = False
-    boundary_min_msgs: int = 20
     # R-05: Include Float and Length detectors in boundary scan (only 6 rules by default)
     boundary_include_extra_rules: bool = False
 
@@ -59,10 +63,9 @@ class Config:
     sim_sample_size: int = 200
     sim_sample_pairs: int = 20000
     pair_min_ratio: float = 0.3
-    struct_mode: str = "length"  # "length" or "mafft"
-    predicate_mode: str = "per_cluster"  # "per_cluster" or "mean"
+    struct_mode: str = "length"  # "length" or "alignment"
     # R-10: Min-max normalization of p_m, p_r, p_s across candidates
-    stage1_normalize: bool = False
+    stage1_normalize: bool = True
     norm_range: Tuple[float, float] = (0.1, 0.95)
 
     # Stage 2 Self-constraints
@@ -87,20 +90,39 @@ class Config:
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
 
-    def to_json(self, indent: int = 2) -> str:
+    def to_json(self, indent: Optional[int] = 2) -> str:
         return json.dumps(self.to_dict(), indent=indent)
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Config":
         cfg = cls()
         for k, v in data.items():
-            if hasattr(cfg, k):
+            if k in cls.__dataclass_fields__:
                 # Ensure tuples if expected
                 current_val = getattr(cfg, k)
                 if isinstance(current_val, tuple) and isinstance(v, list):
                     setattr(cfg, k, tuple(v))
                 else:
                     setattr(cfg, k, v)
+        if data.get("struct_mode") == "mafft":
+            cfg.struct_mode = "length"  # Earlier exports used this name for the length proxy.
+        for key, options in {
+            "method": ("paper", "legacy"), "hex_mode": ("unknown", "alternate"),
+            "message_unit": ("frame", "application"), "modbus_label": ("raw", "base"),
+            "dmax_mode": ("max_over_m", "m_equals_msb"),
+            "direction_mode": ("port", "first_packet", "none"),
+            "cluster_label_mode": ("per_direction", "global"),
+            "bituse_endian": ("big", "little"),
+            "pair_mode": ("joint", "independent"), "struct_mode": ("length", "alignment"),
+        }.items():
+            if getattr(cfg, key) not in options:
+                raise ValueError(f"Invalid {key}")
+        if any(type(n) is not int or n <= 0 for n in (cfg.sim_sample_size, cfg.sim_sample_pairs,
+                cfg.max_candidates, cfg.stage1_top_k, cfg.tlv_min_repeats)):
+            raise ValueError("Counts must be positive integers")
+        for n in (cfg.tlv_t_len, cfg.tlv_l_len, *cfg.tlv_t_lens, *cfg.tlv_l_lens, *cfg.fo_lengths_for_candidates):
+            if type(n) is not int or not 1 <= n <= 256:
+                raise ValueError("Invalid field width")
         return cfg
 
     @classmethod

@@ -55,7 +55,10 @@ export function Benchmarks({
       .filter((d) => d.exists && (!fileSize || !variants.length || d.packets === +fileSize))
       .map((d) => dataset(source, d, protocol)),
   );
-  const scores = batch?.results.flatMap((r) => (r.row?.v_measure == null ? [] : [r.row.v_measure])) ?? [];
+  const unique = new Map<string, number>();
+  for (const { row } of batch?.results ?? [])
+    if (row?.v_measure != null) unique.set(row.sha256, row.v_measure);
+  const scores = [...unique.values()];
   const avg = scores.length ? scores.reduce((s, v) => s + v, 0) / scores.length : null;
   function save() {
     if (!batch) return;
@@ -69,6 +72,11 @@ export function Benchmarks({
         labeled: row?.labeled,
         clusters: row?.clusters,
         boundary: row?.boundary,
+        sha256: row?.sha256,
+        id_hash: row?.id_hash,
+        available: row?.available,
+        shortfall: row?.shortfall,
+        undirected: row?.undirected,
         c2s: row?.c2s,
         s2c: row?.s2c,
         homogeneity: row?.homogeneity,
@@ -158,7 +166,7 @@ export function Benchmarks({
             </span>
             <span>
               Mean V-measure <strong className="ml-1 text-slate-100">{percent(avg)}</strong> ({scores.length}{' '}
-              scored)
+              unique files scored)
             </span>
           </div>
           <Grid
@@ -175,7 +183,12 @@ export function Benchmarks({
                   </td>
                   {row ? (
                     <>
-                      <td>{row.messages}</td>
+                      <td>
+                        {row.messages}
+                        {row.shortfall > 0 && (
+                          <span className="block text-xs text-amber-300">{row.shortfall} short</span>
+                        )}
+                      </td>
                       <td>{row.labeled}</td>
                       <td>{row.clusters}</td>
                       <td>{percent(row.homogeneity)}</td>

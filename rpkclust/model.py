@@ -2,6 +2,8 @@
 Core data models and dataclasses for RPKClust.
 """
 
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 from typing import Optional, List, Dict, Tuple, Any
 
@@ -17,6 +19,12 @@ class Message:
     direction: str = "c2s"   # "c2s" | "s2c" | "unk"
     session_id: int = 0
     label: Optional[str] = None  # Ground truth label (evaluation only)
+    source_ids: Tuple[int, ...] = ()
+    unit: int = 0
+    transport: str = ""
+    direction_source: str = "input"
+    reconstruction: str = "original"
+    time_known: bool = True
 
 @dataclass(frozen=True)
 class Pair:
@@ -30,6 +38,7 @@ class Trace:
     messages: List[Message]
     pairs: List[Pair] = field(default_factory=list)
     capture_range: Tuple[float, float] = (0.0, 0.0)
+    audit: Dict[str, Any] = field(default_factory=dict)
 
 @dataclass(frozen=True)
 class Hit:
@@ -53,6 +62,9 @@ class Candidate:
     t_len: int = 1           # TLV Type field length (NFOR only)
     l_len: int = 1           # TLV Length field length (NFOR only)
 
+    # Message ID -> (type start, exclusive end) from the accepted parse.
+    occurrences: Optional[Dict[int, Tuple[int, int]]] = field(default=None, hash=False, repr=False)
+
     def extract(self, m: Message) -> Optional[bytes]:
         """
         Extract field bytes from message according to candidate specification.
@@ -72,6 +84,13 @@ class Candidate:
                 if len(m.data) >= end:
                     return m.data[self.offset:end]
                 return None
+
+            if self.occurrences is not None:
+                bounds = self.occurrences.get(m.id)
+                if bounds is None:
+                    return None
+                start, end = bounds
+                return self.tlv_type + m.data[start + self.t_len + self.l_len:end]
 
             # Use stored t_len and l_len (no guessing)
             t_len = self.t_len
@@ -95,14 +114,14 @@ class Candidate:
     def key(self) -> Tuple:
         return (self.region, self.offset, self.length, self.kind, self.tlv_type, self.t_len, self.l_len)
 
-@dataclass
+@dataclass(frozen=True)
 class BoundaryResult:
     B: int
     hits: List[Hit]
     min_len: int
     direction: str = "both"
 
-@dataclass
+@dataclass(frozen=True)
 class ScoredCandidate:
     candidate: Candidate
     p_m: float
@@ -113,13 +132,13 @@ class ScoredCandidate:
     rank: int = 0
     clusters: Dict[Optional[bytes], List[int]] = field(default_factory=dict)
 
-@dataclass
+@dataclass(frozen=True)
 class Stage1Result:
     ranking: List[ScoredCandidate]
     top_k: List[Candidate]
     details: Dict[str, Any] = field(default_factory=dict)
 
-@dataclass
+@dataclass(frozen=True)
 class KeywordResult:
     direction: str
     candidate: Candidate
@@ -129,7 +148,7 @@ class KeywordResult:
     p_f: float
     ranking: List[Dict[str, Any]] = field(default_factory=list)
 
-@dataclass
+@dataclass(frozen=True)
 class Result:
     boundary: BoundaryResult
     candidates: List[Candidate]
@@ -139,7 +158,7 @@ class Result:
     trace: Optional["PipelineCapture"] = None
 
 
-@dataclass
+@dataclass(frozen=True)
 class PipelineCapture:
     """
     Read-only capture of pipeline intermediates for the Pipeline Tracker.
@@ -155,7 +174,7 @@ class PipelineCapture:
     candidates: List[Candidate]
     cand_diagnostics: Dict[str, Any]
     stage1: Dict[str, Stage1Result]
-    stage2: Dict[str, KeywordResult]
+    stage2: Dict[str, Optional[KeywordResult]]
     clusters: Dict[int, str]
     metrics: Tuple[Optional[float], Optional[float], Optional[float]]
     timing: Dict[str, float]

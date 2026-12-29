@@ -31,9 +31,10 @@ import numpy as np
 
 from rpkclust.config import Config
 from rpkclust.model import (
-    BoundaryResult, Candidate, Hit, KeywordResult, Message, Pair,
-    PipelineCapture, ScoredCandidate, Stage1Result, Trace,
+    Candidate, KeywordResult, Message, Pair,
+    PipelineCapture, Trace,
 )
+from rpkclust.eval.ground_truth import match_field
 from rpkclust.detectors.base import Context, Detector
 from rpkclust.detectors.registry import BOUNDARY_RULES, EXTRA_RULES
 from rpkclust.detectors.checksum import (
@@ -41,13 +42,11 @@ from rpkclust.detectors.checksum import (
     calc_crc32, calc_sum8, calc_xor8,
 )
 from rpkclust.constraints.stage1 import (
-    compute_eer, compute_pairwise_similarity, evaluate_stage1,
+    compute_pairwise_similarity,
 )
 from rpkclust.constraints.stage2 import (
     compute_bit_use_prob, compute_position_prob,
 )
-from rpkclust.constraints.posterior import compute_star_posterior
-from rpkclust.candidates.for_region import is_continuous
 
 # Cap for the dataset-level rule matrix (spec 3.3).
 MAX_OFFSETS = 300
@@ -120,7 +119,6 @@ def _ok_constant(slices, target_msgs, ctx, config, precomp=None):
 def _ok_sequence(slices, target_msgs, ctx, config, precomp=None):
     if len(slices) < 3:
         return [None] * len(slices), "sequence: fewer than 3 messages", {}
-    k = len(slices[0])
     order = sorted(range(len(target_msgs)), key=lambda i: target_msgs[i].ts)
     best = None  # (step_count, endian, step, vals)
     for endian in ("big", "little"):
@@ -145,6 +143,8 @@ def _ok_sequence(slices, target_msgs, ctx, config, precomp=None):
 
 def _ok_timestamp(slices, target_msgs, ctx, config, precomp=None):
     t_start, t_end = ctx.capture_range
+    if config.method == "paper" and not all(m.time_known for m in ctx.messages):
+        return [None] * len(slices), "timestamp: unknown", {}
     if t_end <= 0:
         ts_list = [m.ts for m in ctx.messages if m.ts > 0]
         if ts_list:
@@ -185,6 +185,7 @@ def _ok_sparse(slices, target_msgs, ctx, config, precomp=None):
     else:
         size_ok = True
     ratio = len(unique_vals) / (2 ** (8 * k))
+    size_ok = size_ok or config.method == "paper"
     ratio_ok = ratio <= config.sparse_ratio
     msg_ok = []
     for s in slices:
@@ -298,6 +299,7 @@ def _ok_checksum(slices, target_msgs, ctx, config, precomp=None):
         return [None] * len(slices), "checksum: unsupported length", {}
 
     n = len(slices)
+    algo_names = [a for a in algo_names if a in config.checksum_algorithms]
     table = (precomp or {}).get("checksum_table")
     counts: Counter = Counter()
     if (table is not None and n > 0
@@ -351,6 +353,8 @@ def _ok_checksum(slices, target_msgs, ctx, config, precomp=None):
             good = False
             if data_slice:
                 for algo_name, algo_fn in algos:
+                    if algo_name not in algo_names:
+                        continue
                     for endian in endians:
                         if algo_fn(data_slice) == int.from_bytes(s, endian):
                             good = True
@@ -438,14 +442,13 @@ def _ok_length(slices, target_msgs, ctx, config, precomp=None):
     msg_lengths = [len(m.data) for m in ctx.messages]
     if len(set(msg_lengths)) < 2:
         return [None] * len(slices), "length: uniform message lengths", {}
-    k = len(slices[0])
     offset = ctx.offset
     max_len = getattr(ctx.config, "max_message_len", 500)
     best = None  # (match_count, endian, variant, c, usable_idx)
     for endian in ("big", "little"):
         vals = [int.from_bytes(s, endian) for s in slices]
-        usable_idx = [i for i, L in enumerate(msg_lengths) if L < max_len]
-        if len(usable_idx) < 10:
+        usable_idx = [i for i, L in enumerate(msg_lengths) if config.method == "paper" or L < max_len]
+        if len(usable_idx) < (3 if config.method == "paper" else 10):
             continue
         for variant, adj in (("total_len", 0), ("remaining_len", offset)):
             cs = [(msg_lengths[i] - adj) - vals[i] for i in usable_idx]
@@ -454,7 +457,7 @@ def _ok_length(slices, target_msgs, ctx, config, precomp=None):
             if best is None or n > best[0]:
                 best = (n, endian, variant, c, usable_idx)
     if best is None:
-        return [None] * len(slices), "length: fewer than 10 usable messages", {}
+        return [None] * len(slices), "length: insufficient usable messages", {}
     n, endian, variant, c, usable_idx = best
     if not (-32 <= c <= 32):
         return [None] * len(slices), f"length: modal c={c} outside [-32, 32]", {}
@@ -524,9 +527,9 @@ def _iter_rule_checks(
                 fires = hit is not None
                 ok_fn = _RULE_OK_FNS.get(det.name)
                 if ok_fn is not None:
-                    msg_ok, detail, info = ok_fn(slices, target_msgs, ctx, config, precomp)
+                    msg_ok, detail, _ = ok_fn(slices, target_msgs, ctx, config, precomp)
                 else:
-                    msg_ok, detail, info = [None] * len(slices), "", {}
+                    msg_ok, detail, _ = [None] * len(slices), "", {}
                 n_ok = sum(1 for v in msg_ok if v is True)
                 fraction_ok = (n_ok / len(msg_ok)) if msg_ok else 0.0
                 yield {
@@ -617,236 +620,6 @@ def _blocking_for(entry: Dict[str, Any], msg_index: int,
 
 
 # ---------------------------------------------------------------------------
-# Stage-1 mirror (spec 3.7 consistency check + raw values)
-# ---------------------------------------------------------------------------
-
-def _mirror_stage1(
-    messages: List[Message],
-    candidates: List[Candidate],
-    boundary_b: int,
-    config: Config,
-    pairs: List[Pair],
-    direction: str,
-) -> List[Dict[str, Any]]:
-    """Faithful read-only mirror of evaluate_stage1 (rpkclust/constraints/stage1.py).
-
-    Used ONLY for the consistency check and for displaying raw
-    (pre-normalization) values. Never called by the pipeline itself.
-    Returns one row dict per candidate, ranked exactly like evaluate_stage1.
-    """
-    if pairs is None:
-        pairs = []
-    target_msgs = ([m for m in messages if m.direction == direction]
-                   if direction in ("c2s", "s2c") else messages)
-    if not target_msgs or not candidates:
-        return []
-
-    rng = random.Random(config.seed)
-    n_msgs = len(target_msgs)
-    sample_indices = list(range(n_msgs))
-    if n_msgs > config.sim_sample_size:
-        sample_indices = rng.sample(sample_indices, config.sim_sample_size)
-    sample_msgs = [target_msgs[i] for i in sample_indices]
-
-    sim_matrix = [[0.0] * len(sample_msgs) for _ in range(len(sample_msgs))]
-    for i in range(len(sample_msgs)):
-        sim_matrix[i][i] = 1.0
-        for j in range(i + 1, len(sample_msgs)):
-            s = compute_pairwise_similarity(sample_msgs[i], sample_msgs[j], boundary_b)
-            sim_matrix[i][j] = s
-            sim_matrix[j][i] = s
-
-    req_to_resp = {p.req_id: p.resp_id for p in pairs}
-    resp_to_req = {p.resp_id: p.req_id for p in pairs}
-    pair_map = req_to_resp if direction == "c2s" else resp_to_req
-
-    raw_candidates_data: List[Dict[str, Any]] = []
-
-    for cand in candidates:
-        clusters: Dict[Optional[bytes], List[int]] = {}
-        for m in target_msgs:
-            val = cand.extract(m)
-            clusters.setdefault(val, []).append(m.id)
-
-        unique_vals = set(clusters.keys()) - {None}
-        if len(unique_vals) <= 1:
-            raw_candidates_data.append({
-                "candidate": cand, "raw_m": 0.01, "raw_r": 0.01,
-                "raw_s": 0.01, "p_d": 0.01, "clusters": clusters,
-            })
-            continue
-
-        inner_pairs = []
-        inter_pairs = []
-        for s_i in range(len(sample_msgs)):
-            msg_i = sample_msgs[s_i]
-            val_i = cand.extract(msg_i)
-            for s_j in range(s_i + 1, len(sample_msgs)):
-                msg_j = sample_msgs[s_j]
-                val_j = cand.extract(msg_j)
-                score = float(sim_matrix[s_i][s_j])
-                if val_i == val_j and val_i is not None:
-                    inner_pairs.append(score)
-                else:
-                    inter_pairs.append(score)
-
-        if inner_pairs and inter_pairs:
-            eer = compute_eer(inner_pairs, inter_pairs)
-            raw_p_m = 1.0 - eer
-        else:
-            raw_p_m = 0.10
-
-        # p_r (remote coupling)
-        paired_count = sum(1 for m in target_msgs if m.id in pair_map)
-        all_msg_by_id = {m.id: m for m in messages}
-        if paired_count >= config.pair_min_ratio * len(target_msgs) and paired_count > 0:
-            weighted_pr_sum = 0.0
-            total_paired = 0
-            for c_val, c_msg_ids in clusters.items():
-                c_partners = [pair_map[m_id] for m_id in c_msg_ids if m_id in pair_map]
-                if not c_partners:
-                    continue
-                if len(c_partners) <= 1:
-                    c_pr = 0.10
-                else:
-                    pair_sims = []
-                    sub_sample = c_partners[:5]
-                    for i_p in range(len(sub_sample)):
-                        for j_p in range(i_p + 1, len(sub_sample)):
-                            r1 = all_msg_by_id.get(sub_sample[i_p])
-                            r2 = all_msg_by_id.get(sub_sample[j_p])
-                            if r1 and r2:
-                                pair_sims.append(compute_pairwise_similarity(r1, r2, boundary_b))
-                    c_pr = float(sum(pair_sims) / len(pair_sims)) if pair_sims else 0.10
-                weighted_pr_sum += (len(c_partners) / paired_count) * c_pr
-                total_paired += len(c_partners)
-            raw_p_r = weighted_pr_sum if total_paired > 0 else 0.50
-        else:
-            raw_p_r = 0.50
-
-        # p_s (structure consistency)
-        weighted_ps_sum = 0.0
-        msg_len_map = {m.id: len(m.data) for m in target_msgs}
-        for c_val, c_msg_ids in clusters.items():
-            c_lens = [msg_len_map[m_id] for m_id in c_msg_ids]
-            if len(c_lens) <= 1:
-                c_ps = 0.10
-            else:
-                sorted_l = sorted(c_lens)
-                n_l = len(sorted_l)
-                median_l = float(sorted_l[n_l // 2] if n_l % 2 == 1
-                                 else (sorted_l[n_l // 2 - 1] + sorted_l[n_l // 2]) / 2.0)
-                max_l = float(max(c_lens))
-                if max_l > 0:
-                    gap_proxy = float(sum(abs(l - median_l) for l in c_lens) / len(c_lens)) / max_l
-                    c_ps = max(0.0, 1.0 - gap_proxy)
-                else:
-                    c_ps = 1.0
-            weighted_ps_sum += (len(c_msg_ids) / len(target_msgs)) * c_ps
-        raw_p_s = weighted_ps_sum
-
-        # p_d (dimension)
-        unique_vals = set(clusters.keys()) - {None}
-        r_distinct = len(unique_vals) / max(len(target_msgs), 1)
-        single_item_clusters = sum(1 for c_msgs in clusters.values() if len(c_msgs) == 1)
-        r_single = single_item_clusters / max(len(clusters), 1)
-        if r_distinct <= 0.5 and r_single < 0.5:
-            p_d = 0.95
-        else:
-            p_d = 0.01
-            raw_p_m = min(raw_p_m, 0.20)
-            raw_p_r = min(raw_p_r, 0.20)
-            raw_p_s = min(raw_p_s, 0.20)
-
-        raw_candidates_data.append({
-            "candidate": cand, "raw_m": raw_p_m, "raw_r": raw_p_r,
-            "raw_s": raw_p_s, "p_d": p_d, "clusters": clusters,
-        })
-
-    if config.stage1_normalize:
-        low_norm, high_norm = config.norm_range
-
-        def normalize(vals: List[float]) -> List[float]:
-            min_v = min(vals) if vals else 0.0
-            max_v = max(vals) if vals else 1.0
-            if max_v > min_v:
-                return [low_norm + ((v - min_v) / (max_v - min_v)) * (high_norm - low_norm) for v in vals]
-            return [0.50 for _ in vals]
-
-        norm_m = normalize([d["raw_m"] for d in raw_candidates_data])
-        norm_r = normalize([d["raw_r"] for d in raw_candidates_data])
-        norm_s = normalize([d["raw_s"] for d in raw_candidates_data])
-    else:
-        norm_m = [d["raw_m"] for d in raw_candidates_data]
-        norm_r = [d["raw_r"] for d in raw_candidates_data]
-        norm_s = [d["raw_s"] for d in raw_candidates_data]
-
-    p_arrow = {"sim": 0.8, "coupling": 0.9, "struct": 0.9, "dim": 0.9}
-    p_back = {"sim": 0.8, "coupling": 0.8, "struct": 0.8, "dim": 0.7}
-
-    scored: List[Dict[str, Any]] = []
-    for idx, d in enumerate(raw_candidates_data):
-        cand = d["candidate"]
-        p_m = norm_m[idx]
-        p_r = norm_r[idx]
-        p_s = norm_s[idx]
-        p_d = d["p_d"]
-        p_obs = {"sim": p_m, "coupling": p_r, "struct": p_s, "dim": p_d}
-        p_f = compute_star_posterior(p_obs, p_arrow, p_back, prob_clip=config.prob_clip)
-        scored.append({
-            "candidate": cand, "p_m": p_m, "p_r": p_r, "p_s": p_s,
-            "p_d": p_d, "p_f": p_f,
-            "raw_m": d["raw_m"], "raw_r": d["raw_r"], "raw_s": d["raw_s"],
-            "clusters": d["clusters"],
-        })
-
-    scored.sort(key=lambda s: s["p_f"], reverse=True)
-    for r_idx, s in enumerate(scored):
-        s["rank"] = r_idx + 1
-    return scored
-
-
-def _mirror_for_drops(target_msgs: List[Message], boundary_b: int,
-                      S: set, config: Config) -> Dict[str, int]:
-    """Mirror of generate_for_candidates' window loop, counting why each
-    window was dropped (diagnostics only; the candidate list itself is
-    never recomputed here)."""
-    counts = {"constant_window": 0, "cardinality": 0, "not_aligned": 0,
-              "not_continuous": 0, "short_message": 0, "beyond_boundary": 0}
-    if boundary_b <= 0 or not target_msgs:
-        return counts
-    num_msgs = len(target_msgs)
-    for L in config.fo_lengths_for_candidates:
-        for s in sorted(S):
-            if s + L > boundary_b:
-                counts["beyond_boundary"] += 1
-                continue
-            if s % L != 0:
-                counts["not_aligned"] += 1
-                continue
-            if L > 1 and not is_continuous(S, s, L):
-                counts["not_continuous"] += 1
-                continue
-            values = [m.data[s:s + L] for m in target_msgs if len(m.data) >= s + L]
-            if len(values) != num_msgs:
-                counts["short_message"] += 1
-                continue
-            distinct_cnt = len(set(values))
-            if distinct_cnt <= 1:
-                counts["constant_window"] += 1
-                continue
-            max_ratio = config.candidate_max_distinct_ratio
-            if (max_ratio is not None and num_msgs >= 10
-                    and distinct_cnt / num_msgs > max_ratio):
-                counts["cardinality"] += 1
-                continue
-    return counts
-
-
-# ---------------------------------------------------------------------------
-# Health checks (spec 3.6)
-# ---------------------------------------------------------------------------
-
 def _true_keyword_missing_reason(capture: PipelineCapture, true_kw: Dict[str, Any]) -> str:
     b = capture.boundary
     if b is None:
@@ -854,13 +627,20 @@ def _true_keyword_missing_reason(capture: PipelineCapture, true_kw: Dict[str, An
     off, ln = true_kw.get("offset"), true_kw.get("length")
     if off is None or ln is None:
         return "no offset/length in catalog spec"
+    if any((o, n) == (off, ln) for _, o, n, _ in capture.cand_diagnostics.get("removed_by_limit", [])):
+        return "candidate limit"
+    if true_kw.get("mask"):
+        return "masked reference, byte candidates only"
+    for cause, windows in capture.cand_diagnostics.get("for_diagnostics",{}).get("removed", {}).items():
+        if [off,ln] in windows and cause != "semantic_exclusion":
+            return cause
     if off >= b.B:
         return f"offset {off} >= B ({b.B})"
     fd = capture.cand_diagnostics.get("for_diagnostics", {}) or {}
     excluded = fd.get("exclusion_reasons") or {}
     S = set(fd.get("available_S") or [])
     for byte in range(off, min(off + ln, b.B)):
-        if byte in excluded:
+        if byte in excluded and byte not in S:
             return f"byte {byte} excluded by rules {sorted(set(excluded[byte]))}"
     for byte in range(off, min(off + ln, b.B)):
         if byte not in S:
@@ -931,7 +711,7 @@ def health_checks(capture: PipelineCapture, meta: Dict[str, Any],
             f"Candidate pool has only {n_pool} entries (<= 2).")
 
     if true_kw and true_kw.get("offset") is not None:
-        in_pool = any(c.offset == true_kw["offset"] and c.length == true_kw["length"]
+        in_pool = any(_true_keyword_match(true_kw, c.offset, c.length)
                       for c in capture.candidates)
         if not in_pool:
             reason = _true_keyword_missing_reason(capture, true_kw)
@@ -944,12 +724,13 @@ def health_checks(capture: PipelineCapture, meta: Dict[str, Any],
             for d, s1 in capture.stage1.items():
                 rank = None
                 for sc in s1.ranking:
-                    if (sc.candidate.offset == true_kw["offset"]
-                            and sc.candidate.length == true_kw["length"]):
+                    if _true_keyword_match(true_kw, sc.candidate.offset, sc.candidate.length):
                         rank = sc.rank
                         break
                 if rank is not None:
-                    inside = rank <= config.stage1_top_k
+                    kw = capture.stage2.get(d)
+                    inside = bool(kw and any(_true_keyword_match(true_kw, row["candidate"].offset,
+                                                                  row["candidate"].length) for row in kw.ranking))
                     add("true_keyword_rank", "info" if inside else "warn", "stage1",
                         f"True keyword {true_kw['offset']}/{true_kw['length']} "
                         f"ranks #{rank} in stage 1 ({d}), "
@@ -958,6 +739,8 @@ def health_checks(capture: PipelineCapture, meta: Dict[str, Any],
 
     clip = config.prob_clip
     for d, kw in capture.stage2.items():
+        if kw is None:
+            continue
         rows = kw.ranking
         if len(rows) >= 2:
             p1 = rows[0]["posterior"]
@@ -1018,42 +801,18 @@ def health_checks(capture: PipelineCapture, meta: Dict[str, Any],
 # Consistency check (spec 3.7)
 # ---------------------------------------------------------------------------
 
-def _consistency_impl(capture: PipelineCapture, config: Config,
-                      mirror_by_dir: Optional[Dict[str, List[Dict[str, Any]]]] = None
-                      ) -> Dict[str, Any]:
-    mismatches: List[Dict[str, Any]] = []
-    skipped: List[str] = []
-    b = capture.boundary
-    boundary_b = b.B if b is not None else 0
-
+def _consistency_impl(capture: PipelineCapture, config: Config) -> Dict[str, Any]:
+    mismatches, skipped = [], []
     for d, s1 in capture.stage1.items():
-        if mirror_by_dir is not None and d in mirror_by_dir:
-            mirrored = mirror_by_dir[d]
-        else:
-            mirrored = _mirror_stage1(capture.messages, capture.candidates,
-                                      boundary_b, config, capture.pairs, d)
-        mirror_by_key = {r["candidate"].key(): r for r in mirrored}
+        by_id = {m.id:m for m in capture.messages}
         for sc in s1.ranking:
-            mr = mirror_by_key.get(sc.candidate.key())
-            if mr is None:
-                mismatches.append({
-                    "direction": d,
-                    "candidate": f"{sc.candidate.offset}/{sc.candidate.length}",
-                    "field": "candidate", "pipeline": "present",
-                    "recomputed": "missing",
-                })
-                continue
-            for field in ("p_m", "p_r", "p_s", "p_d"):
-                pv = getattr(sc, field)
-                rv = mr[field]
-                if pv is None or rv is None or abs(pv - rv) > 1e-9:
-                    mismatches.append({
-                        "direction": d,
-                        "candidate": f"{sc.candidate.offset}/{sc.candidate.length}",
-                        "field": field, "pipeline": pv, "recomputed": rv,
-                    })
+            for value, ids in sc.clusters.items():
+                if any(i not in by_id or sc.candidate.extract(by_id[i]) != value for i in ids):
+                    mismatches.append({"direction":d, "field":"membership", "candidate":str(sc.candidate.key())})
 
     for d, kw in capture.stage2.items():
+        if kw is None:
+            continue
         target_msgs = ([m for m in capture.messages if m.direction == d]
                        if d in ("c2s", "s2c") else capture.messages)
         if not target_msgs:
@@ -1094,13 +853,12 @@ def consistency_check(capture: PipelineCapture, config: Config) -> Dict[str, Any
 
 def _true_keyword_match(true_kw: Optional[Dict[str, Any]], offset: int,
                         length: int) -> bool:
-    return bool(true_kw and true_kw.get("offset") is not None
-                and offset == true_kw["offset"] and length == true_kw["length"])
+    return match_field(true_kw, offset, length) == "exact"
 
 
 def _load_section(capture: PipelineCapture, meta: Dict[str, Any]) -> Dict[str, Any]:
     per_direction: Dict[str, Any] = {}
-    for d in ("c2s", "s2c"):
+    for d in ("c2s", "s2c", "unk"):
         dms = [m for m in capture.messages if m.direction == d]
         if not dms:
             continue
@@ -1111,7 +869,7 @@ def _load_section(capture: PipelineCapture, meta: Dict[str, Any]) -> Dict[str, A
         per_direction[d] = {"n": n, "min": lens[0], "median": median, "max": lens[-1]}
     hist = Counter(len(m.data) for m in capture.messages)
     length_hist = [[l, cnt] for l, cnt in sorted(hist.items())[:12]]
-    sessions = len({m.session_id for m in capture.messages})
+    sessions = len({m.session_id for m in capture.messages if m.session_id >= 0})
     paired_ids: set = set()
     for p in capture.pairs:
         paired_ids.add(p.req_id)
@@ -1162,7 +920,7 @@ def _candidates_section(capture: PipelineCapture, config: Config,
                         meta: Dict[str, Any]) -> Dict[str, Any]:
     fd = capture.cand_diagnostics.get("for_diagnostics", {}) or {}
     excluded = {str(k): v for k, v in (fd.get("exclusion_reasons") or {}).items()}
-    rescued = fd.get("sparse_bytes", [])
+    rescued = sorted(set(fd.get("sparse_bytes", [])) & set(map(int, excluded)) & set(fd.get("available_S", [])))
     S = fd.get("available_S", [])
     pool = []
     for c in capture.candidates:
@@ -1176,37 +934,36 @@ def _candidates_section(capture: PipelineCapture, config: Config,
             "kind": c.kind, "tlv_type": c.tlv_type.hex() if c.tlv_type else None,
             "distinct": len(vals), "direction": c.direction,
         })
-    b = capture.boundary
-    dropped = _mirror_for_drops(
-        capture.messages, b.B if b is not None else 0, set(S), config)
+    dropped = {why: len(rows) for why, rows in fd.get("removed", {}).items()}
+    dropped["candidate_limit"] = len(capture.cand_diagnostics.get("removed_by_limit", []))
     true_kw = meta.get("true_keyword")
     true_in_pool = None
     if true_kw and true_kw.get("offset") is not None:
-        true_in_pool = any(c.offset == true_kw["offset"] and c.length == true_kw["length"]
+        true_in_pool = any(_true_keyword_match(true_kw, c.offset, c.length)
                            for c in capture.candidates)
     return {
         "pool": pool,
         "excluded": excluded,
         "rescued": rescued,
         "S": S,
-        "dropped": dropped,
+        "dropped": dropped, "diagnostics": capture.cand_diagnostics,
         "true_in_pool": true_in_pool,
+        "missing_reason": _true_keyword_missing_reason(capture,true_kw) if true_in_pool is False else None,
         "for_count": capture.cand_diagnostics.get("for_count"),
         "nfor_count": capture.cand_diagnostics.get("nfor_count"),
     }
 
 
 def _stage1_section(capture: PipelineCapture, config: Config,
-                    direction: str, mirror_rows: List[Dict[str, Any]],
+                    direction: str,
                     true_kw: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     s1 = capture.stage1.get(direction)
     if s1 is None:
         return None
-    mirror_by_key = {r["candidate"].key(): r for r in mirror_rows}
     rows = []
     for sc in s1.ranking:
         clusters = sc.clusters
-        mr = mirror_by_key.get(sc.candidate.key())
+        mr = s1.details.get("raw", {}).get(sc.candidate.key())
         rows.append({
             "offset": sc.candidate.offset,
             "length": sc.candidate.length,
@@ -1215,13 +972,14 @@ def _stage1_section(capture: PipelineCapture, config: Config,
             "n_clusters": len(clusters),
             "n_distinct": len([k for k in clusters if k is not None]),
             "singletons": sum(1 for v in clusters.values() if len(v) == 1),
-            "raw": ({"p_m": mr["raw_m"], "p_r": mr["raw_r"], "p_s": mr["raw_s"]}
+            "raw": ({"p_m": mr[0], "p_r": mr[1], "p_s": mr[2]}
                     if mr else None),
             "p_m": sc.p_m, "p_r": sc.p_r, "p_s": sc.p_s,
             "p_d": sc.p_d, "p_f": sc.p_f, "rank": sc.rank,
             "is_true": _true_keyword_match(true_kw, sc.candidate.offset, sc.candidate.length),
         })
-    return {"top_k": config.stage1_top_k, "rows": rows}
+    return {"top_k": config.stage1_top_k, "rows": rows,
+            "method": {k:v for k,v in s1.details.items() if k not in ("raw","coupling","observations","paired_priors")}}
 
 
 def _stage2_section(capture: PipelineCapture, config: Config,
@@ -1229,7 +987,7 @@ def _stage2_section(capture: PipelineCapture, config: Config,
                     ) -> Optional[Dict[str, Any]]:
     kw = capture.stage2.get(direction)
     if kw is None:
-        return None
+        return {"rows": [], "winner": None} if direction in capture.stage2 else None
     s1 = capture.stage1.get(direction)
     rank_by_key = {}
     if s1 is not None:
@@ -1250,6 +1008,7 @@ def _stage2_section(capture: PipelineCapture, config: Config,
             "rank": idx + 1,
             "stage1_rank": rank_by_key.get(cand.key()),
             "is_true": _true_keyword_match(true_kw, cand.offset, cand.length),
+            "match": match_field(true_kw, cand.offset, cand.length),
             "bits": {
                 "msb": bits.get("msb", -1),
                 "D": bits.get("D", 0.0),
@@ -1266,11 +1025,12 @@ def _stage2_section(capture: PipelineCapture, config: Config,
 def _cluster_section(capture: PipelineCapture, direction: str
                      ) -> Optional[Dict[str, Any]]:
     kw = capture.stage2.get(direction)
-    if kw is None:
+    if direction not in capture.stage2:
         return None
     clusters_by_key: Dict[str, List[int]] = defaultdict(list)
+    member_ids = {m.id for m in capture.messages if direction == "both" or m.direction == direction}
     for msg_id, key in capture.clusters.items():
-        if key.startswith(direction + "_"):
+        if msg_id in member_ids:
             clusters_by_key[key].append(msg_id)
     cluster_list = [
         {"key": key, "size": len(ids), "examples": sorted(ids)[:8]}
@@ -1280,7 +1040,7 @@ def _cluster_section(capture: PipelineCapture, direction: str
     unclassified_count = sum(1 for k in capture.clusters.values()
                              if k == f"{direction}_unclassified")
     keyword = ({"offset": kw.candidate.offset, "length": kw.candidate.length}
-               if kw.candidate else None)
+               if kw and kw.candidate else None)
     return {"keyword": keyword, "clusters": cluster_list,
             "none": none_count, "unclassified": unclassified_count}
 
@@ -1382,16 +1142,8 @@ def build_overview(capture: PipelineCapture, meta: Dict[str, Any],
             return "warn"
         return "ok"
 
-    # Mirror stage 1 once per direction: used for raw values AND the
-    # consistency check (avoids computing the O(sample^2) matrix twice).
     b = capture.boundary
-    boundary_b = b.B if b is not None else 0
-    mirror_by_dir: Dict[str, List[Dict[str, Any]]] = {}
-    for d in capture.stage1:
-        mirror_by_dir[d] = _mirror_stage1(
-            capture.messages, capture.candidates, boundary_b,
-            config, capture.pairs, d)
-    consistency = _consistency_impl(capture, config, mirror_by_dir)
+    consistency = _consistency_impl(capture, config)
 
     load_sec = _load_section(capture, meta)
     boundary_sec = _boundary_section(capture, meta)
@@ -1402,7 +1154,7 @@ def build_overview(capture: PipelineCapture, meta: Dict[str, Any],
     stage2_secs: Dict[str, Any] = {}
     cluster_secs: Dict[str, Any] = {}
     for d in ("c2s", "s2c", "both"):
-        s1 = _stage1_section(capture, config, d, mirror_by_dir.get(d, []), true_kw)
+        s1 = _stage1_section(capture, config, d, true_kw)
         if s1 is not None:
             stage1_secs[d] = s1
         s2 = _stage2_section(capture, config, d, true_kw)
@@ -1496,6 +1248,8 @@ def build_overview(capture: PipelineCapture, meta: Dict[str, Any],
 def _nfor_covered_range(c: Candidate, m: Message) -> Optional[Tuple[int, int]]:
     """Mirror of Candidate.extract's NFOR search; returns the absolute byte
     range [start, end) covered in this message (T-V), or None."""
+    if c.occurrences is not None:
+        return c.occurrences.get(m.id)
     if c.region != "NFOR":
         return None
     if c.tlv_type is None:
@@ -1574,7 +1328,7 @@ def _cluster_pr_for(c: Candidate, clusters: Dict[Optional[bytes], List[int]],
 
 
 def build_message_trace(capture: PipelineCapture, message_id: int,
-                        config: Config) -> Dict[str, Any]:
+                        config: Config, true_kw: Optional[dict] = None) -> Dict[str, Any]:
     msgs = capture.messages
     m = next((x for x in msgs if x.id == message_id), None)
     if m is None:
@@ -1593,10 +1347,6 @@ def build_message_trace(capture: PipelineCapture, message_id: int,
     # Dataset-level rule matrix over the direction-agnostic message set
     # (the same set find_boundary used).
     matrix = _rule_matrix(msgs, config, capture.pairs, capture.capture_range, min_len)
-
-    true_kw = None  # filled by caller via meta? -> kept None here; API layer
-    # passes true keyword through the overview only. (display-only marker
-    # in the message trace is derived from the stage-2 winner below)
 
     data = m.data
     truncated = len(data) > MAX_BYTES
@@ -1687,7 +1437,7 @@ def build_message_trace(capture: PipelineCapture, message_id: int,
     target_msgs = ([x for x in msgs if x.direction == direction]
                    if direction in ("c2s", "s2c") else msgs)
     s1_rows = s1.ranking if s1 is not None else []
-    top_k_keys = {sc.candidate.key() for sc in s1_rows[:config.stage1_top_k]}
+    top_k_keys = {row["candidate"].key() for row in kw.ranking} if kw else set()
     winner_cand = kw.candidate if kw is not None else None
 
     path = []
@@ -1719,8 +1469,15 @@ def build_message_trace(capture: PipelineCapture, message_id: int,
         partner_id = pair_lookup.get(m.id)
         partner = next((x for x in msgs if x.id == partner_id), None) if partner_id is not None else None
         partner_value = c.extract(partner) if partner is not None else None
-        cluster_pr, pr_formula = _cluster_pr_for(
-            c, clusters, m, capture, config, direction, B)
+        actual = s1.details.get("observations", {}).get(c.key()) if s1 else None
+        if actual:
+            cluster_pr = actual["r"].get(value)
+            pr_formula = "largest partner cluster count / source cluster size"
+            j = actual["partner"]
+            partner_value = capture.candidates[j].extract(partner) if partner and j is not None else None
+            similarity["p_m"] = actual["m"].get(value)
+        else:
+            cluster_pr, pr_formula = _cluster_pr_for(c, clusters, m, capture, config, direction, B)
         coupling = {
             "partner_id": partner_id,
             "partner_value": partner_value.hex() if partner_value is not None else None,
@@ -1749,6 +1506,9 @@ def build_message_trace(capture: PipelineCapture, message_id: int,
                 cluster_ps = 1.0
             ps_formula = "1 - mean(|len - median|)/max_len over cluster"
         deviation = (abs(len(m.data) - cluster_median) / cluster_max) if cluster_max > 0 else 0.0
+        if actual:
+            cluster_ps = actual["s"].get(value)
+            ps_formula = config.struct_mode
         structure = {
             "length": len(m.data),
             "cluster_median": cluster_median,
@@ -1862,6 +1622,8 @@ def build_message_trace(capture: PipelineCapture, message_id: int,
 def capture_cache_key(input_spec: Dict[str, Any], config: Config,
                       meta: Dict[str, Any]) -> str:
     h = hashlib.sha1()
+    for key in ("algorithm_sha256", "sha256", "trace_id", "truth_version"):
+        h.update(str(meta.get(key)).encode())
     h.update(config.to_json().encode("utf-8"))
     h.update(b"|")
     h.update(json.dumps(input_spec, sort_keys=True).encode("utf-8"))

@@ -11,7 +11,7 @@ class TimestampDetector:
     lengths = (4, 8)
 
     def check(self, slices: List[bytes], ctx: Context) -> Optional[Hit]:
-        if not slices:
+        if not slices or (ctx.config.method != "legacy" and not all(m.time_known for m in ctx.messages)):
             return None
 
         t_start, t_end = ctx.capture_range

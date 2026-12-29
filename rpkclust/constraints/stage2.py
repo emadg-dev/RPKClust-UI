@@ -4,17 +4,21 @@ Calculates Bit-use constraint (p_bit), Position constraint (p_offset),
 and final Bayesian combination probability P(K=1).
 """
 
+from __future__ import annotations
+
+from dataclasses import replace
 from typing import List, Dict, Tuple, Optional, Any
 import math
-from rpkclust.model import Message, Candidate, ScoredCandidate, KeywordResult, Stage1Result
+from rpkclust.model import Message, Candidate, KeywordResult, Stage1Result
 from rpkclust.config import Config
 from rpkclust.constraints.posterior import combine_two_stage
+
 
 def compute_bit_use_prob(
     values: List[bytes],
     endian: str = "big",
     dmax_mode: str = "max_over_m",
-    prob_clip: Optional[Tuple[float, float]] = None
+    prob_clip: Optional[Tuple[float, float]] = None,
 ) -> Tuple[float, Dict[str, Any]]:
     if not values:
         return 0.50, {"msb": -1, "D": 0.0, "D_max": 0.0}
@@ -29,14 +33,13 @@ def compute_bit_use_prob(
 
     msb_list = [v.bit_length() - 1 for v in nonzero]
     max_msb = max(msb_list)
-    total_valid = len(msb_list)          # == len(nonzero)
+    total_valid = len(msb_list)  # == len(nonzero)
 
     q_k = []
     p_k = []
     for k in range(max_msb + 1):
         q_k.append(sum(1 for m in msb_list if m >= k) / total_valid)
         p_k.append(1.0 - 2.0 ** (-(max_msb + 1 - k)))
-
 
     d_sq = sum((q - p) ** 2 for q, p in zip(q_k, p_k))
     D = math.sqrt(d_sq)
@@ -45,12 +48,16 @@ def compute_bit_use_prob(
     if dmax_mode == "m_equals_msb":
         # Alternative reading: m = MSB, single D_max value
         m = max_msb
-        d_m_sq = sum((1.0 - p_k[k]) ** 2 for k in range(m + 1)) + sum(p_k[k] ** 2 for k in range(m + 1, max_msb + 1))
+        d_m_sq = sum((1.0 - p_k[k]) ** 2 for k in range(m + 1)) + sum(
+            p_k[k] ** 2 for k in range(m + 1, max_msb + 1)
+        )
         d_max = math.sqrt(d_m_sq)
     else:
         # Default: max over all possible m
         for m in range(max_msb + 1):
-            d_m_sq = sum((1.0 - p_k[k]) ** 2 for k in range(m + 1)) + sum(p_k[k] ** 2 for k in range(m + 1, max_msb + 1))
+            d_m_sq = sum((1.0 - p_k[k]) ** 2 for k in range(m + 1)) + sum(
+                p_k[k] ** 2 for k in range(m + 1, max_msb + 1)
+            )
             d_m = math.sqrt(d_m_sq)
             if d_m > d_max:
                 d_max = d_m
@@ -65,22 +72,13 @@ def compute_bit_use_prob(
     else:
         p_bit = max(1e-12, min(1.0 - 1e-12, p_bit))
 
-    details = {
-        "msb": max_msb,
-        "D": D,
-        "D_max": d_max,
-        "q_k": q_k,
-        "p_k": p_k,
-        "p_bit_raw": p_bit
-    }
+    details = {"msb": max_msb, "D": D, "D_max": d_max, "q_k": q_k, "p_k": p_k, "p_bit_raw": p_bit}
 
     return p_bit, details
 
 
 def compute_position_prob(
-    candidate: Candidate,
-    config: Config,
-    prob_clip: Optional[Tuple[float, float]] = None
+    candidate: Candidate, config: Config, prob_clip: Optional[Tuple[float, float]] = None
 ) -> float:
     """
     Compute Position constraint probability p_offset (Equation 11):
@@ -104,31 +102,17 @@ def compute_position_prob(
 
 
 def evaluate_stage2(
-    messages: List[Message],
-    stage1_result: Stage1Result,
-    config: Config,
-    direction: str = "c2s"
-) -> KeywordResult:
+    messages: List[Message], stage1_result: Stage1Result, config: Config, direction: str = "c2s"
+) -> Optional[KeywordResult]:
     """
     Evaluate Stage 2 self-constraints on top-K candidates from Stage 1.
     Selects the winning candidate with highest posterior P(K=1).
     """
-    target_msgs = [m for m in messages if m.direction == direction] if direction in ("c2s", "s2c") else messages
-    if not target_msgs:
-        target_msgs = messages
-
-    if not stage1_result.top_k:
-        # Fallback if no candidate available
-        dummy = Candidate(region="FOR", offset=0, length=1, kind="window", direction=direction)
-        return KeywordResult(
-            direction=direction,
-            candidate=dummy,
-            posterior=0.5,
-            p_bit=0.5,
-            p_offset=0.5,
-            p_f=0.5,
-            ranking=[]
-        )
+    target_msgs = (
+        [m for m in messages if m.direction == direction] if direction in ("c2s", "s2c") else messages
+    )
+    if not target_msgs or not stage1_result.top_k:
+        return None
 
     candidates_evaluated = []
 
@@ -145,37 +129,41 @@ def evaluate_stage2(
         # Extract values for bit-use calculation
         values = [cand.extract(m) for m in target_msgs]
         valid_values = [v for v in values if v is not None]
+        if not valid_values:
+            continue
 
-        p_bit, bit_details = compute_bit_use_prob(valid_values, endian=config.bituse_endian, dmax_mode=config.dmax_mode, prob_clip=config.prob_clip)
+        p_bit, bit_details = compute_bit_use_prob(
+            valid_values, endian=config.bituse_endian, dmax_mode=config.dmax_mode, prob_clip=config.prob_clip
+        )
         p_offset = compute_position_prob(cand, config, prob_clip=config.prob_clip)
 
         # R-12: pass prob_clip from config (default None = no clamp, only numeric guard)
         posterior = combine_two_stage(p_f=p_f, p_bit=p_bit, p_offset=p_offset, prob_clip=config.prob_clip)
 
-        candidates_evaluated.append({
-            "candidate": cand,
-            "posterior": posterior,
-            "p_f": p_f,
-            "p_m": p_m,
-            "p_r": p_r,
-            "p_s": p_s,
-            "p_d": p_d,
-            "p_bit": p_bit,
-            "p_offset": p_offset,
-            "bit_details": bit_details,
-        })
+        candidates_evaluated.append(
+            {
+                "candidate": cand,
+                "posterior": posterior,
+                "p_f": p_f,
+                "p_m": p_m,
+                "p_r": p_r,
+                "p_s": p_s,
+                "p_d": p_d,
+                "p_bit": p_bit,
+                "p_offset": p_offset,
+                "bit_details": bit_details,
+            }
+        )
 
     # Sort by posterior descending
     # Tie-breaks: smaller offset, then shorter length
     candidates_evaluated.sort(
-        key=lambda item: (
-            item["posterior"],
-            -item["candidate"].offset,
-            -item["candidate"].length
-        ),
-        reverse=True
+        key=lambda item: (item["posterior"], -item["candidate"].offset, -item["candidate"].length),
+        reverse=True,
     )
 
+    if not candidates_evaluated:
+        return None
     winner = candidates_evaluated[0]
 
     return KeywordResult(
@@ -185,5 +173,69 @@ def evaluate_stage2(
         p_bit=winner["p_bit"],
         p_offset=winner["p_offset"],
         p_f=winner["p_f"],
-        ranking=candidates_evaluated
+        ranking=candidates_evaluated,
     )
+
+
+def rank_pairs(
+    messages: List[Message], stages: Dict[str, Stage1Result], candidates: List[Candidate], config: Config
+) -> Tuple[dict, list]:
+    """Score paired fields. Joint pooling and tie breaks are local choices, not specified by R."""
+    left, right = stages["c2s"], stages["s2c"]
+    if not left.details.get("coupling") or not right.details.get("coupling"):
+        return {}, []
+    index = {c.key(): i for i, c in enumerate(candidates)}
+    scores = []
+    for a in left.ranking:
+        if not any(k is not None for k in a.clusters):
+            continue
+        i = index[a.candidate.key()]
+        for b in right.ranking:
+            if not any(k is not None for k in b.clusters):
+                continue
+            j = index[b.candidate.key()]
+            # A constant side only borrows evidence at a shared, varying field.
+            if min(len(a.clusters), len(b.clusters)) == 1 and (
+                i != j or max(len(a.clusters), len(b.clusters)) == 1
+            ):
+                continue
+            ra, rb = left.details["coupling"][i][j], right.details["coupling"][j][i]
+            prior = math.sqrt(left.details["paired_priors"][i][j] * right.details["paired_priors"][j][i])
+            scores.append((prior, i, j, ra, rb))
+    scores.sort(key=lambda t: (-t[0], t[1] != t[2], t[1], t[2]))
+    if not scores:
+        return {}, []
+    selected = scores[: config.stage1_top_k]
+    sides = {}
+    for idx, (name, stage) in enumerate(stages.items(), 1):
+        pool = [candidates[i] for i in dict.fromkeys(t[idx] for t in selected)]
+        kw = evaluate_stage2(messages, replace(stage, top_k=pool), config, name)
+        sides[name] = {index[r["candidate"].key()]: r for r in kw.ranking}
+    pairs = []
+    for rank, (prior, i, j, ra, rb) in enumerate(selected, 1):
+        a, b = sides["c2s"][i], sides["s2c"][j]
+        post = math.sqrt(
+            combine_two_stage(prior, a["p_bit"], a["p_offset"], config.prob_clip)
+            * combine_two_stage(prior, b["p_bit"], b["p_offset"], config.prob_clip)
+        )
+        pairs.append(dict(c2s=i, s2c=j, p_r_c2s=ra, p_r_s2c=rb, prior=prior, rank=rank, posterior=post))
+    pairs.sort(key=lambda x: -x["posterior"])
+    results = {}
+    if config.pair_mode == "joint":
+        for name, fields in sides.items():
+            ordered = []
+            seen = set()
+            for pair in pairs:
+                if pair[name] in seen:
+                    continue
+                seen.add(pair[name])
+                field = fields[pair[name]]
+                ordered.append(dict(field, p_f=pair["prior"], posterior=pair["posterior"]))
+            w = ordered[0]
+            results[name] = KeywordResult(
+                name, w["candidate"], w["posterior"], w["p_bit"], w["p_offset"], w["p_f"], ordered
+            )
+    return results, [
+        {**pair, **{d: [candidates[pair[d]].offset, candidates[pair[d]].length] for d in sides}}
+        for pair in pairs
+    ]

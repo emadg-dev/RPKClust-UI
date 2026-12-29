@@ -3,18 +3,22 @@ Stage 1: Clustering Constraint Inference (NetPlier-style constraints without glo
 Evaluates Message Similarity, Remote Coupling, Structural Consistency, and Dimension constraints.
 """
 
-from typing import List, Dict, Tuple, Optional, Any
+from __future__ import annotations
+
+from dataclasses import replace
+from collections import Counter, defaultdict
+from bisect import bisect_left, bisect_right
+from itertools import combinations
+from statistics import median
+from typing import List, Dict, Optional
 import difflib
 import random
 from rpkclust.model import Message, Candidate, Pair, ScoredCandidate, Stage1Result
 from rpkclust.config import Config
 from rpkclust.constraints.posterior import compute_star_posterior
 
-def compute_pairwise_similarity(
-    msg_a: Message,
-    msg_b: Message,
-    boundary_b: int
-) -> float:
+
+def compute_pairwise_similarity(msg_a: Message, msg_b: Message, boundary_b: int) -> float:
     """
     Alignment-free similarity surrogate (Decision D-07):
     Positional exact match within FOR [0, B) + sequence matching within NFOR.
@@ -34,8 +38,8 @@ def compute_pairwise_similarity(
         for_matches = sum(1 for i in range(for_len) if data_a[i] == data_b[i])
 
     # 2. NFOR region sequence matching
-    nfor_a = data_a[boundary_b:boundary_b + 64] if len_a > boundary_b else b""
-    nfor_b = data_b[boundary_b:boundary_b + 64] if len_b > boundary_b else b""
+    nfor_a = data_a[boundary_b : boundary_b + 64] if len_a > boundary_b else b""
+    nfor_b = data_b[boundary_b : boundary_b + 64] if len_b > boundary_b else b""
 
     nfor_matches = 0
     if nfor_a and nfor_b:
@@ -72,13 +76,13 @@ def compute_eer(inner_scores: List[float], inter_scores: List[float]) -> float:
     return float(best_eer)
 
 
-def evaluate_stage1(
+def _legacy_stage1(
     messages: List[Message],
     candidates: List[Candidate],
     boundary_b: int,
     config: Config,
     pairs: Optional[List[Pair]] = None,
-    direction: str = "c2s"
+    direction: str = "c2s",
 ) -> Stage1Result:
     """
     Run Stage 1 constraint inference across all candidate fields for a specific direction.
@@ -86,7 +90,9 @@ def evaluate_stage1(
     if pairs is None:
         pairs = []
 
-    target_msgs = [m for m in messages if m.direction == direction] if direction in ("c2s", "s2c") else messages
+    target_msgs = (
+        [m for m in messages if m.direction == direction] if direction in ("c2s", "s2c") else messages
+    )
     if not target_msgs or not candidates:
         return Stage1Result(ranking=[], top_k=[])
 
@@ -98,7 +104,6 @@ def evaluate_stage1(
         sample_indices = rng.sample(sample_indices, config.sim_sample_size)
 
     sample_msgs = [target_msgs[i] for i in sample_indices]
-    idx_map = {orig_i: s_i for s_i, orig_i in enumerate(sample_indices)}
 
     sim_matrix = [[0.0] * len(sample_msgs) for _ in range(len(sample_msgs))]
     for i in range(len(sample_msgs)):
@@ -109,8 +114,6 @@ def evaluate_stage1(
             sim_matrix[j][i] = s
 
     # Message pairs lookup
-    opposite_msgs = [m for m in messages if m.direction != direction]
-    opposite_ids = {m.id for m in opposite_msgs}
     req_to_resp = {p.req_id: p.resp_id for p in pairs}
     resp_to_req = {p.resp_id: p.req_id for p in pairs}
     pair_map = req_to_resp if direction == "c2s" else resp_to_req
@@ -128,19 +131,20 @@ def evaluate_stage1(
 
         # If field has <= 1 distinct non-null value in this direction, it cannot cluster messages
         if len(unique_vals) <= 1:
-            raw_candidates_data.append({
-                "candidate": cand,
-                "raw_m": 0.01,
-                "raw_r": 0.01,
-                "raw_s": 0.01,
-                "p_d": 0.01,
-                "clusters": clusters
-            })
+            raw_candidates_data.append(
+                {
+                    "candidate": cand,
+                    "raw_m": 0.01,
+                    "raw_r": 0.01,
+                    "raw_s": 0.01,
+                    "p_d": 0.01,
+                    "clusters": clusters,
+                }
+            )
             continue
 
         # 1. Message Similarity Constraint p_m = 1 - EER
         # Map clusters into sample indices
-        id_to_sample_idx = {m.id: s_idx for s_idx, m in enumerate(sample_msgs)}
         inner_pairs = []
         inter_pairs = []
 
@@ -209,7 +213,11 @@ def evaluate_stage1(
             else:
                 sorted_l = sorted(c_lens)
                 n_l = len(sorted_l)
-                median_l = float(sorted_l[n_l // 2] if n_l % 2 == 1 else (sorted_l[n_l // 2 - 1] + sorted_l[n_l // 2]) / 2.0)
+                median_l = float(
+                    sorted_l[n_l // 2]
+                    if n_l % 2 == 1
+                    else (sorted_l[n_l // 2 - 1] + sorted_l[n_l // 2]) / 2.0
+                )
                 max_l = float(max(c_lens))
                 if max_l > 0:
                     gap_proxy = float(sum(abs(l - median_l) for l in c_lens) / len(c_lens)) / max_l
@@ -234,14 +242,16 @@ def evaluate_stage1(
             raw_p_r = min(raw_p_r, 0.20)
             raw_p_s = min(raw_p_s, 0.20)
 
-        raw_candidates_data.append({
-            "candidate": cand,
-            "raw_m": raw_p_m,
-            "raw_r": raw_p_r,
-            "raw_s": raw_p_s,
-            "p_d": p_d,
-            "clusters": clusters
-        })
+        raw_candidates_data.append(
+            {
+                "candidate": cand,
+                "raw_m": raw_p_m,
+                "raw_r": raw_p_r,
+                "raw_s": raw_p_s,
+                "p_d": p_d,
+                "clusters": clusters,
+            }
+        )
 
     # R-10: Stage 1 posterior is each candidate's prior (Eq. 14).
     # Normalization across candidates is NOT the default — off by default.
@@ -285,25 +295,254 @@ def evaluate_stage1(
         # R-12: pass prob_clip from config (default None = no clamp, only numeric guard)
         p_f = compute_star_posterior(p_obs, p_arrow, p_back, prob_clip=config.prob_clip)
 
-        scored.append(ScoredCandidate(
-            candidate=cand,
-            p_m=p_m,
-            p_r=p_r,
-            p_s=p_s,
-            p_d=p_d,
-            p_f=p_f,
-            clusters=d["clusters"]
-        ))
+        scored.append(
+            ScoredCandidate(
+                candidate=cand, p_m=p_m, p_r=p_r, p_s=p_s, p_d=p_d, p_f=p_f, clusters=d["clusters"]
+            )
+        )
 
     # Rank by p_f descending
     scored.sort(key=lambda s: s.p_f, reverse=True)
-    for r_idx, s in enumerate(scored):
-        s.rank = r_idx + 1
+    scored = [replace(s, rank=i) for i, s in enumerate(scored, 1)]
 
-    top_k = [s.candidate for s in scored[:config.stage1_top_k]]
+    top_k = [s.candidate for s in scored[: config.stage1_top_k]]
 
     return Stage1Result(
         ranking=scored,
         top_k=top_k,
-        details={"total_evaluated": len(scored), "direction": direction}
+        details={
+            "total_evaluated": len(scored),
+            "direction": direction,
+            "raw": {r["candidate"].key(): (r["raw_m"], r["raw_r"], r["raw_s"]) for r in raw_candidates_data},
+        },
+    )
+
+
+def _align(payloads: List[bytes]) -> list[list[int]]:
+    """Small center-star MSA control. Anchor all rows to the same longest message."""
+    anchor = max(payloads, key=len)
+    widths = [0] * (len(anchor) + 1)
+    rows = []
+    for data in payloads:
+        row = [-1] * len(anchor)
+        insertions = {}
+        for op, i, j, a, b in difflib.SequenceMatcher(None, anchor, data, autojunk=False).get_opcodes():
+            take = min(j - i, b - a)
+            row[i : i + take] = data[a : a + take]
+            if b - a > take:
+                insertions[j] = data[a + take : b]
+                widths[j] = max(widths[j], b - a - take)
+        rows.append((row, insertions))
+    aligned = []
+    for row, insertions in rows:
+        result = []
+        for i, n in enumerate(widths):
+            part = insertions.get(i, b"")
+            result.extend(part)
+            result.extend([-1] * (n - len(part)))
+            if i < len(row):
+                result.append(row[i])
+        aligned.append(result)
+    return aligned
+
+
+def _similarities(rows: List[Message], boundary: int, config: Config) -> list:
+    rng = random.Random(config.seed)
+    sample = rng.sample(rows, config.sim_sample_size) if len(rows) > config.sim_sample_size else rows
+    if config.struct_mode == "alignment":
+        aligned = _align([m.data for m in sample])
+    pairs = list(combinations(range(len(sample)), 2))
+    if len(pairs) > config.sim_sample_pairs:
+        pairs = rng.sample(pairs, config.sim_sample_pairs)
+    scores = []
+    for i, j in pairs:
+        a, b = sample[i], sample[j]
+        if config.struct_mode == "alignment":
+            equal = sum(x == y and x != -1 for x, y in zip(aligned[i], aligned[j]))
+            value = equal / max(1, len(a.data) + len(b.data))
+        else:
+            value = compute_pairwise_similarity(a, b, boundary)
+        scores.append((a.id, b.id, value))
+    return scores
+
+
+def _similarity(inner: list, outer: list) -> Optional[float]:
+    if not inner or not outer:
+        return None
+    inner.sort()
+    outer.sort()
+    # Strict false matches (> t) and false nonmatches (< t) as in N.
+    errors = [
+        (1 - bisect_right(outer, t) / len(outer), bisect_left(inner, t) / len(inner))
+        for t in sorted(set(inner + outer))
+    ]
+    a, b = min(errors, key=lambda pair: abs(pair[0] - pair[1]))
+    return 1 - (a + b) / 2
+
+
+def _structure(data: List[bytes], mode: str) -> Optional[float]:
+    if len(data) < 2:
+        return None
+    sizes = [len(d) for d in data]
+    if mode == "alignment":
+        width = len(_align(data)[0])
+        return sum(sizes) / max(1, len(sizes) * width)
+    center = median(sizes)
+    return 1 - sum(abs(n - center) for n in sizes) / max(1, len(sizes) * max(sizes))
+
+
+def _coupling(groups: dict, partners: dict, opposite: dict) -> dict:
+    # Each row of the contingency table uses the entire source cluster as denominator.
+    result = {}
+    for value, ids in groups.items():
+        counts = Counter(
+            opposite[partners[i]] for i in ids if i in partners and opposite.get(partners[i]) is not None
+        )
+        result[value] = max(counts.values()) / len(ids) if counts else None
+    return result
+
+
+def _average(values: dict, groups: dict) -> float:
+    known = [(v, len(groups[k])) for k, v in values.items() if v is not None]
+    return sum(v * n for v, n in known) / sum(n for _, n in known) if known else 0.5
+
+
+def evaluate_stage1(
+    messages: List[Message],
+    candidates: List[Candidate],
+    boundary_b: int,
+    config: Config,
+    pairs: Optional[List[Pair]] = None,
+    direction: str = "c2s",
+    shared: Optional[dict] = None,
+) -> Stage1Result:
+    """Keep cluster-level M, R, S observations and one D factor per candidate."""
+    if config.method == "legacy":
+        return _legacy_stage1(messages, candidates, boundary_b, config, pairs, direction)
+    rows = [m for m in messages if direction == "both" or m.direction == direction]
+    if not rows or not candidates:
+        return Stage1Result([], [])
+    if shared is None:
+        shared = {}
+    if "values" not in shared:
+        shared["values"] = [{m.id: c.extract(m) for m in messages} for c in candidates]
+    values = shared["values"]
+    lookup = {m.id: m for m in rows}
+    by_id = {m.id: m for m in messages}
+    pairs = [
+        p
+        for p in (pairs or [])
+        if p.req_id in by_id
+        and p.resp_id in by_id
+        and by_id[p.req_id].direction == "c2s"
+        and by_id[p.resp_id].direction == "s2c"
+        and by_id[p.req_id].session_id == by_id[p.resp_id].session_id == p.session_id
+    ]
+    partners = (
+        {p.req_id: p.resp_id for p in pairs} if direction == "c2s" else {p.resp_id: p.req_id for p in pairs}
+    )
+    partners = {i: j for i, j in partners.items() if i in lookup}
+    use_pairs = bool(partners) and len(partners) >= config.pair_min_ratio * len(rows)
+    similarities = _similarities(rows, boundary_b, config)
+    observations, coupling, summaries = {}, [], {}
+    r_min, r_max = 1.0, 0.0
+    for idx, (cand, vals) in enumerate(zip(candidates, values)):
+        groups = defaultdict(list)
+        for msg in rows:
+            groups[vals[msg.id]].append(msg.id)
+        distinct = len(groups) - int(None in groups)
+        singles = sum(len(ids) == 1 for ids in groups.values())
+        dim = 0.95 if distinct / len(rows) < 0.5 and singles / len(groups) < 0.5 else 0.1
+        inner, outer = defaultdict(list), defaultdict(list)
+        for a, b, score in similarities:
+            x, y = vals[a], vals[b]
+            if x == y:
+                inner[x].append(score)
+            else:
+                outer[x].append(score)
+                outer[y].append(score)
+        ms = {k: _similarity(inner[k], outer[k]) for k in groups}
+        ss = {k: _structure([lookup[i].data for i in ids], config.struct_mode) for k, ids in groups.items()}
+        rs = dict.fromkeys(groups)
+        partner = None
+        if use_pairs:
+            scores = []
+            for other in values:
+                remote = _coupling(groups, partners, other)
+                scores.append(_average(remote, groups))
+                for v in remote.values():
+                    if v is not None:
+                        r_min, r_max = min(r_min, v), max(r_max, v)
+            partner = max(range(len(scores)), key=lambda j: (scores[j], j == idx))
+            rs = _coupling(groups, partners, values[partner])
+            coupling.append(scores)
+        observations[cand.key()] = (groups, ms, rs, ss, dim, partner)
+    limits = []
+    for col in (1, 2, 3):
+        observed = [v for obs in observations.values() for v in obs[col].values() if v is not None]
+        limits.append((min(observed), max(observed)) if observed else (0, 0))
+    if use_pairs:
+        limits[1] = r_min, r_max
+
+    def normalize(v: float, col: int) -> float:
+        if not config.stage1_normalize:
+            return v
+        lo, hi = limits[col]
+        low, high = config.norm_range
+        return low + (v - lo) * (high - low) / (hi - lo) if hi > lo else 0.5
+
+    ranked, raw, paired_priors = [], {}, []
+    for cand in candidates:
+        groups, ms, rs, ss, dim, partner = observations[cand.key()]
+        obs, fwd, back = {"d": dim}, {"d": 0.9}, {"d": 0.7}
+        priors = []
+        raw[cand.key()] = tuple(_average(x, groups) for x in (ms, rs, ss))
+        for col, measures in enumerate((ms, rs, ss)):
+            normalized = {
+                k: normalize(v, col) for k, v in measures.items() if v is not None and k is not None
+            }
+            priors.append(_average(normalized, groups))
+            if col == 1:
+                continue
+            for k, v in normalized.items():
+                key = (col, k)
+                obs[key], fwd[key], back[key] = (
+                    v,
+                    0.8 if col == 0 else 0.9,
+                    0.6 + 0.2 * len(groups[k]) / len(rows),
+                )
+        if use_pairs:
+            # Only R changes with the opposite field. Keep one posterior per field pair.
+            remote_keys = {k: (1, k) for k in groups if k is not None}
+            for k, key in remote_keys.items():
+                fwd[key], back[key] = 0.9, 0.6 + 0.2 * len(groups[k]) / len(rows)
+            scores = []
+            for other in values:
+                remote = _coupling(groups, partners, other)
+                r_obs = {
+                    key: normalize(remote[k], 1) for k, key in remote_keys.items() if remote[k] is not None
+                }
+                scores.append(compute_star_posterior({**obs, **r_obs}, fwd, back, config.prob_clip))
+            paired_priors.append(scores)
+            pf = scores[partner]
+        else:
+            pf = compute_star_posterior(obs, fwd, back, config.prob_clip)
+        ranked.append(ScoredCandidate(cand, *priors, dim, pf, clusters=dict(groups)))
+        summaries[cand.key()] = {"partner": partner, "m": ms, "r": rs, "s": ss}
+    ranked.sort(key=lambda r: -r.p_f)
+    ranked = [replace(s, rank=i) for i, s in enumerate(ranked, 1)]
+    return Stage1Result(
+        ranked,
+        [r.candidate for r in ranked[: config.stage1_top_k]],
+        {
+            "raw": raw,
+            "observations": summaries,
+            "coupling": coupling,
+            "paired_priors": paired_priors,
+            "valid_pairs": len(partners),
+            "denominator": "all cluster members",
+            "similarity": "aligned" if config.struct_mode == "alignment" else "FOR + 64-byte NFOR",
+            "structure": config.struct_mode,
+            "sample_pairs": len(similarities),
+        },
     )

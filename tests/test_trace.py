@@ -27,10 +27,9 @@ FIG1_HEX = """
 
 
 def _fig1_config() -> Config:
-    cfg = Config()
+    cfg = Config(hex_mode="alternate")
     cfg.stage1_normalize = False
     cfg.prob_clip = None
-    cfg.predicate_mode = "mean"
     return cfg
 
 

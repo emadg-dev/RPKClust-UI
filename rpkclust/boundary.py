@@ -76,7 +76,7 @@ def find_boundary(
                     res = r.check(slices, ctx)
                     if res is not None:
                         # Match successful: record right boundary (offset + lr - 1)
-                        hit_offsets.add(offset + lr - 1)
+                        hit_offsets.add(offset + (lr if config.method == "legacy" else res.length) - 1)
                         hits_recorded.append(res)
                         offset_hit = True
                         break  # Terminate length loop for this rule

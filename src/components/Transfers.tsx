@@ -204,6 +204,9 @@ export function ImportDialog({
                 <Database size={16} className="shrink-0 text-muted" />
                 <span className="min-w-0 flex-1 wrap-anywhere">
                   {item.name}
+                  {item.duplicate_of && (
+                    <span className="block text-xs text-amber-300">Duplicate of {item.duplicate_of}</span>
+                  )}
                   <span className="block text-xs text-muted">
                     {item.localFile
                       ? item.localFile.size < 1024
@@ -281,13 +284,13 @@ export function ImportDialog({
           <details className="text-[13px] text-muted">
             <summary>Input formats and directions</summary>
             <p>
-              Captures use TCP or UDP payloads. Plain hex accepts an optional final non-hex label and assigns
-              alternating directions. For explicit endpoints use one row per message with{' '}
+              Captures use TCP or UDP payloads. Plain hex accepts an optional final non-hex label and defaults
+              to unknown direction. For explicit endpoints use one row per message with{' '}
               <code>time,src,dst,sport,dport,hex[,label]</code> in a text file.
             </p>
             <p className="mt-2">
               CSV requires <code>direction,hex</code> and accepts an optional <code>type</code> label. Use 0
-              for client and 1 for server with port mode. Timestamps and endpoints are synthetic.
+              for client, 1 for server or unk for unknown. Timestamps and endpoints are synthetic.
             </p>
           </details>
           {groundTruth}
@@ -321,6 +324,7 @@ export function ExportDialog({ run, close }: { run: Run; close: () => void }) {
       title: plan.source.title,
       config: plan.config,
       summary: summary(run),
+      labels: messages.map(({ id, truth }) => ({ id, ...truth })),
       ...(raw ? { messages } : {}),
     };
     download(name + '.json', JSON.stringify(value, null, 2));

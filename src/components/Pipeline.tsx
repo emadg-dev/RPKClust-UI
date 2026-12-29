@@ -34,14 +34,14 @@ const descriptions: Record<string, string> = {
   metrics: 'Comparison with direction-specific labels. Missing scores indicate no labels.',
   overview: 'Cross-checks and warnings for this analysis.',
 };
-const order = [
+const directed = [
   'load',
   'boundary',
   'tagging',
   'candidates',
   'stage1.c2s',
-  'stage2.c2s',
   'stage1.s2c',
+  'stage2.c2s',
   'stage2.s2c',
   'cluster',
   'metrics',
@@ -117,6 +117,9 @@ export function Pipeline({ logs }: { logs: PipelineLog[] }) {
   const index = job ?? logs.length - 1;
   const log = logs[index] ?? logs.at(-1)!;
   const known = Object.keys(log.steps);
+  const order = log.steps['stage1.both']
+    ? [...directed.slice(0, 4), 'stage1.both', 'stage2.both', ...directed.slice(8)]
+    : directed;
   const last = known.at(-1);
   const selected = pinned && log.steps[pinned] ? pinned : (last ?? 'load');
   const step = log.steps[selected];

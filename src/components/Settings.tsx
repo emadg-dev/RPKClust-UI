@@ -16,6 +16,15 @@ const limits: Record<string, [string, number, number, number]> = {
   pos_nfor: ['NFOR position prior', 0, 1, 0.01],
 };
 
+const modes: Record<string, [string, Record<string, string>]> = {
+  method: ['Inference', { paper: 'Audit v2', legacy: 'Historical rules' }],
+  hex_mode: ['Plain hex', { unknown: 'Unknown direction', alternate: 'Synthetic pairs' }],
+  message_unit: ['DNP3 / Modbus unit', { frame: 'Frame', application: 'Application message' }],
+  modbus_label: ['Modbus labels', { raw: 'Raw function', base: 'Base function' }],
+  pair_mode: ['Key ranking', { joint: 'Joint', independent: 'Independent' }],
+  struct_mode: ['Similarity / structure', { length: 'Position / length', alignment: 'Alignment control' }],
+};
+
 const switches: Record<string, string> = {
   stage1_normalize: 'Normalize stage 1',
   tlv_auto_params: 'Auto-detect TLV format',
@@ -26,7 +35,20 @@ const switches: Record<string, string> = {
 
 function validate(data: Config, defaults: Config): Config {
   if (!data || Array.isArray(data) || typeof data !== 'object') throw Error('Expected a settings object.');
+  // Earlier exports included inactive settings that had no effect on inference.
+  const next = { ...defaults };
   for (const [k, v] of Object.entries(data)) {
+    if (
+      [
+        'boundary_per_direction',
+        'boundary_require_contiguous',
+        'boundary_min_msgs',
+        'predicate_mode',
+        'seq_match_ratio',
+      ].includes(k)
+    )
+      continue;
+    if (k === 'struct_mode' && v === 'mafft') continue;
     const original = defaults[k];
     const fail = () => {
       throw Error('Invalid setting · ' + k);
@@ -66,10 +88,12 @@ function validate(data: Config, defaults: Config): Config {
       )
         fail();
     }
+    if (Object.hasOwn(modes, k) && !Object.hasOwn(modes[k][1], String(v))) fail();
     if (k === 'direction_mode' && !['port', 'first_packet', 'none'].includes(String(v))) fail();
+    next[k] = v;
     if (k.endsWith('_endian') && !['little', 'big'].includes(String(v))) fail();
   }
-  return { ...defaults, ...data };
+  return next;
 }
 
 export function Settings({
@@ -155,6 +179,23 @@ export function Settings({
                 <option value="none">Alternating</option>
               </select>
             </label>
+            {Object.entries(modes).map(([k, [title, choices]]) => (
+              <label key={k}>
+                <span className={label}>{title}</span>
+                <select
+                  className="w-full"
+                  value={String(values[k])}
+                  onChange={(e) => update(k, e.target.value)}
+                  disabled={values.method === 'legacy' && ['struct_mode', 'pair_mode'].includes(k)}
+                >
+                  {Object.entries(choices).map(([v, name]) => (
+                    <option key={v} value={v}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ))}
             {Object.entries(limits).map(([k, [title, min, max, step]]) => (
               <label key={k}>
                 <span className={label}>{title}</span>

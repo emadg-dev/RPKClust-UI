@@ -88,6 +88,12 @@ export function More({
 }
 
 export function Direction({ dir }: { dir: string }) {
+  if (dir === 'unk' || dir === 'both')
+    return (
+      <span className="font-mono text-xs text-muted" title="Unknown direction">
+        UNK
+      </span>
+    );
   const out = dir === 'c2s';
   const Icon = out ? ArrowUpRight : ArrowDownLeft;
   return (

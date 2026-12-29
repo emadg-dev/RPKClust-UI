@@ -3,7 +3,7 @@ Candidate generation module merging FOR and NFOR keyword candidate fields.
 """
 
 from typing import List, Tuple, Dict, Any, Optional
-from rpkclust.model import Message, Candidate, BoundaryResult, Hit
+from rpkclust.model import Message, Candidate, BoundaryResult
 from rpkclust.config import Config
 from rpkclust.candidates.for_region import generate_for_candidates
 from rpkclust.candidates.nfor_tlv import generate_nfor_candidates
@@ -49,13 +49,16 @@ def generate_candidates(
     # Sort primarily by offset, then by length
     merged.sort(key=lambda c: (c.offset, c.length))
 
-    if len(merged) > config.max_candidates:
-        merged = merged[:config.max_candidates]
+    removed = merged[config.max_candidates:]
+    merged = merged[:config.max_candidates]
 
     diagnostics = {
         "for_count": len(for_cands),
         "nfor_count": len(nfor_cands),
         "total_merged": len(merged),
+        "before_limit": len(merged) + len(removed),
+        "after_limit": {region: sum(c.region == region for c in merged) for region in ("FOR", "NFOR")},
+        "removed_by_limit": [[c.region, c.offset, c.length, c.tlv_type.hex() if c.tlv_type else None] for c in removed],
         "for_diagnostics": for_diag,
         "nfor_diagnostics": nfor_diag,
     }

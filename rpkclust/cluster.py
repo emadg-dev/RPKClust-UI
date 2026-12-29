@@ -9,7 +9,8 @@ from rpkclust.model import Message, KeywordResult
 
 def cluster_messages(
     messages: List[Message],
-    keywords: Dict[str, Optional[KeywordResult]]
+    keywords: Dict[str, Optional[KeywordResult]],
+    label_mode: str = "per_direction"
 ) -> Dict[int, str]:
     """
     Cluster messages using ONLY the keyword inferred for the message's own
@@ -33,6 +34,6 @@ def cluster_messages(
         if val is None:
             clusters[m.id] = f"{m.direction}_none"
         else:
-            clusters[m.id] = f"{m.direction}_{val.hex()}"
+            clusters[m.id] = val.hex() if label_mode == "global" else f"{m.direction}_{val.hex()}"
 
     return clusters

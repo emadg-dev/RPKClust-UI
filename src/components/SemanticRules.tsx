@@ -429,6 +429,7 @@ function Results({ run, stats }: { run: Run; stats: RuleStats }) {
                 <option value="">All directions</option>
                 <option value="c2s">C2S</option>
                 <option value="s2c">S2C</option>
+                <option value="unk">Unknown</option>
               </select>
               <select
                 aria-label="Rows per page"

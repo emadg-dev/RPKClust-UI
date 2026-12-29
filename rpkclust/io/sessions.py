@@ -2,9 +2,13 @@
 Session tracking, direction assignment, and request-response message pairing.
 """
 
-from typing import List, Dict, Tuple
-from rpkclust.model import Message, Pair
+from __future__ import annotations
+
+from dataclasses import replace
+from typing import List, Dict, Tuple, Optional
+from rpkclust.model import Message, Pair, Trace
 from rpkclust.config import Config
+
 
 def assign_sessions_and_directions(messages: List[Message], config: Config) -> List[Message]:
     """Assign session ID and direction ('c2s' vs 's2c') to each message."""
@@ -14,34 +18,14 @@ def assign_sessions_and_directions(messages: List[Message], config: Config) -> L
     # Sort messages chronologically
     sorted_msgs = sorted(messages, key=lambda m: (m.ts, m.id))
 
-    if config.direction_mode == "none":
-        # Assume alternating directions
-        result = []
-        for i, m in enumerate(sorted_msgs):
-            direction = "c2s" if (i % 2 == 0) else "s2c"
-            result.append(Message(
-                id=m.id,
-                data=m.data,
-                ts=m.ts,
-                src=m.src,
-                dst=m.dst,
-                sport=m.sport,
-                dport=m.dport,
-                direction=direction,
-                session_id=0,
-                label=m.label
-            ))
-        return sorted(result, key=lambda m: m.id)
-
-    # Group by 4-tuple (src/dst ip and port pairs)
+    unknown = [m for m in sorted_msgs if m.direction_source == "unknown"]
+    sorted_msgs = [m for m in sorted_msgs if m.direction_source != "unknown"]
     flow_map: Dict[Tuple, List[Message]] = {}
     for m in sorted_msgs:
-        ip_pair = tuple(sorted([m.src, m.dst]))
-        port_pair = tuple(sorted([m.sport, m.dport]))
-        key = (ip_pair, port_pair)
+        key = (m.transport, *sorted(((m.src, m.sport), (m.dst, m.dport))))
         flow_map.setdefault(key, []).append(m)
 
-    result_msgs: List[Message] = []
+    result_msgs: List[Message] = unknown
     session_counter = 0
 
     for flow_key, flow_msgs in flow_map.items():
@@ -76,7 +60,7 @@ def assign_sessions_and_directions(messages: List[Message], config: Config) -> L
             else:
                 server_port = None
 
-            for m in sess_msgs:
+            for i, m in enumerate(sess_msgs):
                 if server_port is not None:
                     # If sending from server_port -> s2c (response); else c2s (request)
                     dir_str = "s2c" if (m.sport == server_port) else "c2s"
@@ -84,18 +68,12 @@ def assign_sessions_and_directions(messages: List[Message], config: Config) -> L
                     # Sender of first packet is client
                     dir_str = "c2s" if (m.src == first_msg.src and m.sport == first_msg.sport) else "s2c"
 
-                result_msgs.append(Message(
-                    id=m.id,
-                    data=m.data,
-                    ts=m.ts,
-                    src=m.src,
-                    dst=m.dst,
-                    sport=m.sport,
-                    dport=m.dport,
-                    direction=dir_str,
-                    session_id=sess_id,
-                    label=m.label
-                ))
+                source = config.direction_mode if server_port is not None else "first_packet"
+                if config.direction_mode == "none":
+                    dir_str, source = ("c2s" if i % 2 == 0 else "s2c"), "alternate"
+                if m.direction_source == "alternate":
+                    source = "alternate"
+                result_msgs.append(replace(m, direction=dir_str, session_id=sess_id, direction_source=source))
 
     return sorted(result_msgs, key=lambda m: m.id)
 
@@ -116,13 +94,26 @@ def pair_messages(messages: List[Message]) -> List[Pair]:
     pairs: List[Pair] = []
 
     for sess_id, msgs in session_map.items():
-        pending_req: Message | None = None
+        pending_req: Optional[Message] = None
         for m in msgs:
             if m.direction == "c2s":
                 pending_req = m
             elif m.direction == "s2c":
                 if pending_req is not None:
-                    pairs.append(Pair(req_id=pending_req.id, resp_id=m.id, session_id=sess_id, dt=m.ts - pending_req.ts))
+                    pairs.append(
+                        Pair(
+                            req_id=pending_req.id, resp_id=m.id, session_id=sess_id, dt=m.ts - pending_req.ts
+                        )
+                    )
                     pending_req = None
 
     return pairs
+
+
+def make_trace(messages: List[Message], audit: Optional[dict] = None) -> Trace:
+    """Reindex the selected rows, preserving source identity and session boundaries."""
+    selected = [replace(m, id=i) if i != m.id else m for i, m in enumerate(messages)]
+    times = [m.ts for m in selected if m.time_known or m.direction_source == "alternate"]
+    return Trace(
+        selected, pair_messages(selected), (min(times, default=0), max(times, default=0)), audit or {}
+    )

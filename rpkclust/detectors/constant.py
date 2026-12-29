@@ -11,7 +11,7 @@ class ConstantDetector:
     lengths = (8, 4, 3, 2, 1)  # R-06: specification says "byte slices of any length"
 
     def check(self, slices: List[bytes], ctx: Context) -> Optional[Hit]:
-        if not slices:
+        if not slices or len(slices[0]) > ctx.config.const_max_len:
             return None
         first = slices[0]
         # Conservative: all slices must be identical

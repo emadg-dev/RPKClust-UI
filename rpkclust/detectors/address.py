@@ -29,6 +29,8 @@ class AddressDetector:
             return None
 
         # Check swap condition across all pairs
+        if ctx.config.method == "paper" and {i for p in ctx.pairs for i in (p.req_id, p.resp_id)} != set(msg_by_id):
+            return None
         swaps_valid = True
         req_vals_1 = []
         req_vals_2 = []
@@ -76,7 +78,7 @@ class AddressDetector:
                     )
             else:
                 # Constant distinct address pair that swaps exactly
-                if req_vals_1[0] != req_vals_2[0]:
+                if ctx.config.method == "legacy" and req_vals_1[0] != req_vals_2[0]:
                     return Hit(
                         rule=self.name,
                         offset=offset,

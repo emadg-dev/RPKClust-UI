@@ -99,6 +99,8 @@ class ChecksumDetector:
         # For header checksum: data range is [0:offset]
         if offset > 0:
             for algo_name, algo_fn in algos_to_try:
+                if algo_name not in ctx.config.checksum_algorithms:
+                    continue
                 for endian in ("little", "big") if k > 1 else ("big",):
                     match = True
                     for m, s in zip(ctx.messages, slices):
