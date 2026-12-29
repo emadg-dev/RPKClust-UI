@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import itertools
 import math
+from pathlib import Path
+import subprocess
+import sys
 from dataclasses import replace
 
 import pytest
@@ -278,3 +281,14 @@ def test_remote_only_uses_the_partner_field_and_valid_pairs() -> None:
         return r.ranking[0].p_r
 
     assert score(0) == score(41) == 0.75
+
+
+def test_cli_external_truth_uses_direction_and_skips_blank_labels(tmp_path: Path) -> None:
+    data = tmp_path / "input.csv"
+    truth = tmp_path / "truth.csv"
+    data.write_text("direction,hex\n0,00\n1,00\n0,00\n1,00\n", encoding="utf-8")
+    truth.write_text("index,label\n0,same\n1,same\n2,\n3,same\n", encoding="utf-8")
+    result = subprocess.check_output(
+        [sys.executable, "-m", "rpkclust.cli", "eval", str(data), "--truth", str(truth)], text=True
+    )
+    assert "3 of 4 messages" in result and "V-measure:    1.0000" in result

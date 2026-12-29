@@ -6,13 +6,14 @@ Provides run, eval, and bench commands.
 from __future__ import annotations
 
 import argparse
+from dataclasses import replace
 from pathlib import Path
 import json
 import csv
 from rpkclust.config import Config
 from rpkclust.eval.ground_truth import PROTOCOL_TRUE_KEYWORDS, prepare_file, run_benchmark_on_pcap
 from rpkclust.pipeline import run_pipeline
-from rpkclust.metrics import compute_metrics
+from rpkclust.metrics import evaluate_clusters_against_messages
 
 def main() -> None:
     """Run a local analysis or benchmark on the dashboard preparation path."""
@@ -23,7 +24,6 @@ def main() -> None:
     run_parser = subparsers.add_parser("run", help="Run RPKClust on input pcap or hex trace")
     run_parser.add_argument("input", help="Path to PCAP file or hex-lines file")
     run_parser.add_argument("--out", default="out", help="Output directory for JSON artifacts")
-    run_parser.add_argument("--config", default=None, help="Path to custom JSON configuration file")
     run_parser.add_argument("--explain", action="store_true", help="Print detailed diagnostic tables")
 
     # 2. eval command
@@ -41,6 +41,7 @@ def main() -> None:
         command.add_argument("--protocol", choices=sorted(PROTOCOL_TRUE_KEYWORDS), default="")
     for command in (run_parser, eval_parser):
         command.add_argument("--limit", type=int)
+        command.add_argument("--config", help="Path to custom JSON configuration file")
     args = parser.parse_args()
 
     if args.command == "bench":
@@ -63,7 +64,7 @@ def main() -> None:
                         writer.writerow(row)
                         seen.add(key)
         return
-    cfg = Config.from_json(Path(args.config).read_text(encoding="utf-8")) if getattr(args, "config", None) else Config()
+    cfg = Config.from_json(Path(args.config).read_text(encoding="utf-8")) if args.config else Config()
     trace, meta = prepare_file(args.input, args.protocol, cfg, args.limit)
     if args.command == "run":
         print(f"[*] Loaded {len(trace.messages)} messages, {len(trace.pairs)} request-response pairs.")
@@ -110,25 +111,22 @@ def main() -> None:
     elif args.command == "eval":
         # Load truth labels
         truth_map = {}
-        with open(args.truth, "r", encoding="utf-8") as f:
+        with open(args.truth, "r", encoding="utf-8-sig", newline="") as f:
             reader = csv.reader(f)
             for row in reader:
-                if row and len(row) >= 2:
+                if len(row) >= 2 and row[1].strip():
                     try:
                         truth_map[int(row[0])] = row[1].strip()
                     except ValueError:
                         pass
 
         result = run_pipeline(trace, cfg)
-        common_ids = [m.id for m in trace.messages if m.id in truth_map]
-        y_true = [truth_map[m_id] for m_id in common_ids]
-        y_pred = [result.clusters[m_id] for m_id in common_ids]
-
-        if not common_ids:
+        labeled = [replace(m, label=truth_map[m.id]) for m in trace.messages if m.id in truth_map]
+        if not labeled:
             print("No matching labels. H, C and V unavailable.")
             return
-        h, c, v = compute_metrics(y_true, y_pred)
-        print(f"Evaluation over {len(common_ids)} messages:")
+        h, c, v = evaluate_clusters_against_messages(labeled, result.clusters)
+        print(f"Evaluation over {len(labeled)} of {len(trace.messages)} messages")
         print(f"Homogeneity:  {h:.4f}")
         print(f"Completeness: {c:.4f}")
         print(f"V-measure:    {v:.4f}")
