@@ -1,0 +1,4 @@
+file,n,labeled,pairs,B,pool,NFOR,c2s,s2c,h,c,v,clusters
+data/netplier/dnp3_100.pcap,114,114,49,10,14,0,0/4,0/4,0.906688,0.753672,0.823129,7
+data/icsreal/dnp3.pcap,198,117,69,0,0,0,0/1,0/1,0.345336,1.0,0.513383,2
+data/icsreal/modbus.pcap,39971,39971,19984,7,7,0,1/1,1/1,0.576915,0.118265,0.196291,512

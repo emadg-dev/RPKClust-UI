@@ -1,0 +1,11 @@
+file,field,frames,transport_payload,loader,empty_tcp_as_data,wrong_length,kept,missing_label,field_frames,fields,multi,label_only,field_only,comparable,raw_difference,after_mask_difference,exception_frames,high_bit,malformed,decode_as
+data/netplier/dhcp_100.pcap,dhcp.option.dhcp,100,100,100,0,0,100,0,100,100,0,0,0,100,0,0,0,0,0,default
+data/netplier/dnp3_100.pcap,dnp3.al.func,114,114,114,0,0,114,0,106,106,0,8,0,106,8,8,0,0,0,default
+data/netplier/modbus_100.pcap,modbus.func_code,100,100,100,0,0,100,0,100,139,17,0,0,100,0,0,0,0,0,default
+data/netplier/ntp_100.pcap,ntp.flags.mode,100,100,100,0,0,100,0,100,100,0,0,0,100,0,0,0,0,0,default
+data/netplier/smb2_100.pcap,smb2.cmd,100,100,100,0,0,100,0,100,107,7,0,0,100,0,0,0,0,1,default
+data/netplier/smb_100.pcap,smb.cmd,100,100,100,0,0,91,0,91,136,45,0,0,91,0,0,0,0,0,default
+data/netplier/tftp_100.pcap,tftp.opcode,100,100,100,0,0,100,0,51,51,0,49,0,51,0,0,0,0,0,default
+data/icsreal/dnp3.pcap,dnp3.al.func,214,117,198,81,81,198,81,115,115,0,2,0,115,0,0,0,0,0,default
+data/icsreal/modbus.pcap,modbus.func_code,39971,39971,39971,0,0,39971,0,39971,39971,0,0,0,39971,134,0,134,134,2,default
+data/netplier/tftp_100.pcap,tftp.opcode,100,100,100,0,0,100,0,100,100,0,0,0,100,0,0,0,0,0,"udp.port==42560,tftp + udp.port==24547,tftp"
