@@ -10,7 +10,7 @@ from collections import Counter, defaultdict
 from bisect import bisect_left, bisect_right
 from itertools import combinations
 from statistics import median
-from typing import List, Dict, Optional
+from typing import Callable, List, Dict, Optional
 import difflib
 import random
 from rpkclust.model import Message, Candidate, Pair, ScoredCandidate, Stage1Result
@@ -415,6 +415,8 @@ def evaluate_stage1(
     pairs: Optional[List[Pair]] = None,
     direction: str = "c2s",
     shared: Optional[dict] = None,
+    *,
+    posterior_fn: Callable = compute_star_posterior,
 ) -> Stage1Result:
     """Keep cluster-level M, R, S observations and one D factor per candidate."""
     if config.method == "legacy":
@@ -522,11 +524,11 @@ def evaluate_stage1(
                 r_obs = {
                     key: normalize(remote[k], 1) for k, key in remote_keys.items() if remote[k] is not None
                 }
-                scores.append(compute_star_posterior({**obs, **r_obs}, fwd, back, config.prob_clip))
+                scores.append(posterior_fn({**obs, **r_obs}, fwd, back, config.prob_clip))
             paired_priors.append(scores)
             pf = scores[partner]
         else:
-            pf = compute_star_posterior(obs, fwd, back, config.prob_clip)
+            pf = posterior_fn(obs, fwd, back, config.prob_clip)
         ranked.append(ScoredCandidate(cand, *priors, dim, pf, clusters=dict(groups)))
         summaries[cand.key()] = {"partner": partner, "m": ms, "r": rs, "s": ss}
     ranked.sort(key=lambda r: -r.p_f)
