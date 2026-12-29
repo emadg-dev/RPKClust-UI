@@ -1,0 +1,68 @@
+{
+  "schemaVersion": "1.0",
+  "protocol": {
+    "name": "Aurora 5-bit messages",
+    "stages": [
+      {
+        "name": "Logical",
+        "packetCount": 51,
+        "seed": 31,
+        "fields": [
+          {
+            "name": "Magic",
+            "type": "Delimiter",
+            "format": "hex",
+            "value": "0xAA"
+          },
+          {
+            "name": "Opcode",
+            "type": "Fixed",
+            "bitLength": 5,
+            "value": "0b00001",
+            "alternatives": [
+              "0b10101",
+              "0b11111"
+            ]
+          },
+          {
+            "name": "LengthBits",
+            "type": "Length",
+            "bitLength": 11,
+            "calculatedFrom": [
+              "Payload"
+            ],
+            "unit": "Bits"
+          },
+          {
+            "name": "Payload",
+            "type": "Data",
+            "bitLength": "variable",
+            "generation": {
+              "strategy": "random",
+              "minLength": 3,
+              "maxLength": 59,
+              "seed": 739
+            }
+          },
+          {
+            "name": "Tag",
+            "type": "Fixed",
+            "bitLength": 6,
+            "value": "0b110000"
+          },
+          {
+            "name": "End",
+            "type": "Delimiter",
+            "format": "hex",
+            "value": "0x7E"
+          }
+        ]
+      }
+    ]
+  },
+  "transmission": {
+    "encoding": "None",
+    "pattern": "11111",
+    "substitution": "111110"
+  }
+}

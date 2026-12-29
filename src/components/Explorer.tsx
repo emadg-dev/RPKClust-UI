@@ -102,6 +102,18 @@ function Inspect({ run, msg, close }: { run: Run; msg: MessageSummary; close: ()
       <Facts
         items={{
           'Ground truth': msg.label,
+          ...(run.meta.dli
+            ? {
+                'DLI field': run.meta.dli.label || 'No field selected',
+                'Reference start / width (bits)':
+                  msg.truth.start_bit == null
+                    ? null
+                    : [msg.truth.start_bit, msg.truth.bit_length].join(' / '),
+                'Wire start / size (bits)': [msg.truth.wire_start_bit, msg.truth.wire_bits].join(' / '),
+                'Logical bits': msg.truth.logical_bits,
+                'Right padding (bits)': msg.truth.padding_bits,
+              }
+            : {}),
           Session: msg.session_id < 0 ? null : msg.session_id,
           'Source rows / frames': msg.source_ids.join(', '),
           'Unit (zero-based)': msg.unit,

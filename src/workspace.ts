@@ -1,4 +1,11 @@
-import type { MessageSummary, PipelineTraceResponse, SourceMeta, DatasetMeta } from './types';
+import type {
+  MessageSummary,
+  PipelineTraceResponse,
+  SourceMeta,
+  DatasetMeta,
+  DliOptions,
+  DliPreset,
+} from './types';
 
 export type Config = Record<string, number | boolean | string | number[] | string[] | null>;
 
@@ -6,6 +13,7 @@ export interface Catalog {
   catalog: Record<string, SourceMeta>;
   defaults: Config;
   protocols: string[];
+  dli_presets: Record<string, DliPreset>;
 }
 
 interface DatasetInput {
@@ -15,7 +23,8 @@ interface DatasetInput {
 }
 interface UploadInput {
   kind: 'upload';
-  format: 'hex' | 'pcap' | 'csv';
+  format: 'hex' | 'pcap' | 'csv' | 'dli-bin' | 'dli-hex' | 'dli-json';
+  dli?: DliOptions;
   protocol: string;
   text?: string;
   base64?: string;
@@ -53,6 +62,10 @@ export interface Summary {
   clusters: number;
   boundary: number;
   sha256: string;
+  packet_sha256?: string;
+  dli_preset?: string;
+  dli_variant?: string;
+  dli_field?: string;
   id_hash: string;
   available: number;
   shortfall: number;
@@ -91,10 +104,10 @@ export const stages: Record<string, string> = {
 export const supportedFile = /\.(pcap(ng)?|cap|csv|txt|hex|input|tsv)$/i;
 export const uploadLimit = 16 * 1024 ** 2;
 
-export function folderSource(files: File[]): SourceMeta {
+export function folderSource(files: File[], dli?: DliOptions): SourceMeta {
   const name = files[0]?.webkitRelativePath.split('/')[0] || 'Local folder';
   const datasets = files
-    .filter((f) => supportedFile.test(f.name))
+    .filter((f) => (dli ? /\.(bin|packets\.json|result\.json)$/i.test(f.name) : supportedFile.test(f.name)))
     .map((file) => {
       const path = file.webkitRelativePath || file.name;
       return {
@@ -107,10 +120,23 @@ export function folderSource(files: File[]): SourceMeta {
       };
     })
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
-  return { id: 'local', name, short_name: name, datasets };
+  return { id: 'local', name, short_name: name, datasets, dli };
 }
 
-export function uploadSource(file: File, protocol: string): Source {
+export function uploadSource(file: File, protocol: string, dli?: DliOptions): Source {
+  if (dli)
+    return {
+      title: file.name,
+      file: file.name,
+      group: 'DLI',
+      localFile: file,
+      input: {
+        kind: 'upload',
+        format: /\.bin$/i.test(file.name) ? 'dli-bin' : 'dli-json',
+        protocol: '',
+        dli,
+      },
+    };
   const format = /\.(pcap(ng)?|cap)$/i.test(file.name) ? 'pcap' : /\.csv$/i.test(file.name) ? 'csv' : 'hex';
   return {
     title: file.name,
@@ -124,7 +150,7 @@ export function uploadSource(file: File, protocol: string): Source {
 export function dataset(source: SourceMeta, data: DatasetMeta, protocol = data.protocol): Source {
   if (data.localFile)
     return {
-      ...uploadSource(data.localFile, protocol),
+      ...uploadSource(data.localFile, protocol, source.dli),
       title: data.name,
       file: data.name,
       group: source.short_name,
@@ -251,6 +277,10 @@ export function summary(run: Run): Summary {
     clusters: groups(run).length,
     boundary: run.boundary.B,
     sha256: run.meta.sha256,
+    packet_sha256: run.meta.dli?.packet_sha256,
+    dli_preset: run.meta.dli?.name,
+    dli_variant: run.meta.dli?.variant,
+    dli_field: run.meta.dli?.label,
     id_hash: run.meta.id_hash,
     available: run.meta.available,
     shortfall: run.meta.shortfall,

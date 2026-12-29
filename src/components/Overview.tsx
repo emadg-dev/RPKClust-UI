@@ -164,7 +164,13 @@ function Quality({ run }: { run: Run }) {
       <div className="mt-5 flex justify-between gap-3 border-t border-edge pt-4 text-[13px] text-muted">
         {run.metrics.available ? (
           <>
-            <span>{run.meta.protocol === 'custom' ? 'Input labels' : 'Protocol-derived labels'}</span>
+            <span>
+              {run.meta.dli
+                ? 'DLI · ' + run.meta.dli.label
+                : run.meta.protocol === 'custom'
+                  ? 'Input labels'
+                  : 'Protocol-derived labels'}
+            </span>
             <span className="text-slate-200">
               {labeled(run)} / {run.messages.length}
             </span>
@@ -173,6 +179,11 @@ function Quality({ run }: { run: Run }) {
           'No labels available for evaluation.'
         )}
       </div>
+      {run.meta.dli?.label && new Set(run.messages.map((m) => m.label)).size === 1 && (
+        <p className="mt-2 text-xs text-amber-300">
+          Only one reference value in this sample. Scores cannot show separation of message types.
+        </p>
+      )}
     </>
   );
 }

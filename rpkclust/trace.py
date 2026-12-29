@@ -629,7 +629,7 @@ def _true_keyword_missing_reason(capture: PipelineCapture, true_kw: Dict[str, An
         return "no offset/length in catalog spec"
     if any((o, n) == (off, ln) for _, o, n, _ in capture.cand_diagnostics.get("removed_by_limit", [])):
         return "candidate limit"
-    if true_kw.get("mask"):
+    if true_kw.get("mask") or true_kw.get("bits"):
         return "masked reference, byte candidates only"
     for cause, windows in capture.cand_diagnostics.get("for_diagnostics",{}).get("removed", {}).items():
         if [off,ln] in windows and cause != "semantic_exclusion":

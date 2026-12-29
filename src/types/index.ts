@@ -1,3 +1,22 @@
+export interface DliOptions {
+  preset?: string | Record<string, unknown>;
+  variant?: string;
+  label?: string;
+  lengths?: number[];
+}
+
+export interface DliLayout {
+  id: string;
+  name: string;
+  mode: string;
+  fields: { name: string; type: string; bits: number | null }[];
+}
+
+export interface DliPreset {
+  name: string;
+  variants: DliLayout[];
+}
+
 export interface DatasetMeta {
   id: string;
   name: string;
@@ -15,6 +34,7 @@ export interface SourceMeta {
   name: string;
   short_name: string;
   datasets: DatasetMeta[];
+  dli?: DliOptions;
 }
 
 export type PipelineStageId =
@@ -38,10 +58,23 @@ export interface TrueKeyword {
   region?: string | null;
   name?: string | null;
   bits?: number[] | null;
+  start_bit?: number;
+  bit_length?: number;
 }
 
 export interface PipelineMeta {
   trace_id: string;
+  dli?: {
+    name: string;
+    variant: string;
+    label: string;
+    mode: string;
+    fields: DliLayout['fields'];
+    wire_bits: number;
+    file_padding_bits: number;
+    layout_sha256: string;
+    packet_sha256: string;
+  };
   sha256: string;
   id_hash: string;
   evaluated: number;
@@ -269,6 +302,12 @@ export interface MessageSummary {
     offset?: number;
     length?: number;
     reconstruction: string;
+    wire_start_bit?: number;
+    wire_bits?: number;
+    logical_bits?: number;
+    padding_bits?: number;
+    start_bit?: number;
+    bit_length?: number;
     mask?: number;
   };
 }

@@ -27,5 +27,8 @@ rpkclust = "rpkclust.cli:main"
 where = ["."]
 include = ["rpkclust*"]
 
+[tool.setuptools.package-data]
+"rpkclust.io" = ["dli_catalog.json"]
+
 [tool.pytest.ini_options]
 pythonpath = ["."]

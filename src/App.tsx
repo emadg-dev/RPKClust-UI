@@ -478,9 +478,11 @@ export default function App() {
           mode={
             modal === 'Datasets'
               ? 'Datasets'
-              : failed?.source.input.kind === 'upload' && failed.source.input.text
-                ? 'Paste hex'
-                : 'Upload'
+              : failed?.source.input.kind === 'upload' && failed.source.input.dli
+                ? 'DLI'
+                : failed?.source.input.kind === 'upload' && failed.source.input.text
+                  ? 'Paste hex'
+                  : 'Upload'
           }
           close={close}
           start={(s) => execute([{ source: s, config, limit }])}

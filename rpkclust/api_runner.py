@@ -13,6 +13,7 @@ import time
 from typing import List, Dict
 from rpkclust.config import Config
 from rpkclust.io.uploads import load_upload
+from rpkclust.io.dli_presets import describe_preset, preset_catalog
 from rpkclust.model import Trace
 from rpkclust.live import emit_stage
 from rpkclust.pipeline import run_pipeline
@@ -267,12 +268,16 @@ def _process_request(data: dict) -> dict:
         options = {k: v for k, v in options.items() if k in defaults and v != defaults[k]}
     config = Config.from_dict(options)
 
+    if cmd == "dli_preset":
+        return {"status": "ok", "preset": describe_preset(data.get("definition"))}
+
     if cmd in ("get_sources", "list_sources"):
         return {
             "status": "ok",
             "catalog": get_catalog(),
             "defaults": Config().to_dict(),
             "protocols": sorted(PROTOCOL_TRUE_KEYWORDS),
+            "dli_presets": preset_catalog(),
         }
 
     elif cmd == "benchmark_all":

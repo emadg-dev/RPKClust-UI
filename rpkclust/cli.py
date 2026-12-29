@@ -21,8 +21,8 @@ def main() -> None:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     # 1. run command
-    run_parser = subparsers.add_parser("run", help="Run RPKClust on input pcap or hex trace")
-    run_parser.add_argument("input", help="Path to PCAP file or hex-lines file")
+    run_parser = subparsers.add_parser("run", help="Run RPKClust on a trace or DLI packet export")
+    run_parser.add_argument("input", help="Path to PCAP, hex, CSV or DLI packet data")
     run_parser.add_argument("--out", default="out", help="Output directory for JSON artifacts")
     run_parser.add_argument("--explain", action="store_true", help="Print detailed diagnostic tables")
 
@@ -42,6 +42,10 @@ def main() -> None:
     for command in (run_parser, eval_parser):
         command.add_argument("--limit", type=int)
         command.add_argument("--config", help="Path to custom JSON configuration file")
+        command.add_argument("--dli-preset", help="Built-in DLI preset ID or path to a preset JSON file")
+        command.add_argument("--dli-variant", help="Standards Library frame variant ID")
+        command.add_argument("--dli-field", help="DLI field name used only for evaluation")
+        command.add_argument("--packet-bits", type=int, nargs="+", help="DLI wire length or per-packet lengths")
     args = parser.parse_args()
 
     if args.command == "bench":
@@ -65,7 +69,20 @@ def main() -> None:
                         seen.add(key)
         return
     cfg = Config.from_json(Path(args.config).read_text(encoding="utf-8")) if args.config else Config()
-    trace, meta = prepare_file(args.input, args.protocol, cfg, args.limit)
+    dli = None
+    try:
+        if args.dli_preset or args.dli_field or args.dli_variant or args.packet_bits:
+            preset = args.dli_preset
+            if preset and preset.lower().endswith(".json"):
+                preset = json.loads(Path(preset).read_text(encoding="utf-8-sig"))
+                if not isinstance(preset, dict):
+                    raise ValueError("Expected a DLI preset JSON object.")
+            dli = dict(preset=preset, label=args.dli_field or "", lengths=args.packet_bits or [])
+            if args.dli_variant:
+                dli["variant"] = args.dli_variant
+        trace, meta = prepare_file(args.input, args.protocol, cfg, args.limit, dli=dli)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
     if args.command == "run":
         print(f"[*] Loaded {len(trace.messages)} messages, {len(trace.pairs)} request-response pairs.")
         result = run_pipeline(trace, cfg, output_dir=args.out)

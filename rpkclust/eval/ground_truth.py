@@ -330,11 +330,16 @@ def prepare(raw: Trace, data: bytes, protocol: str, cfg: Config, limit: Optional
         raise ValueError("The message limit must be a positive integer.")
     rows, dropped, info = clean_protocol_messages(raw.messages, protocol, limit, cfg)
     ledger = info.pop("labels")
+    audit = dict(raw.audit)
+    if "dli" in audit:
+        protocol = "dli"
+        records = audit.pop("dli_records")
+        ledger = [dict(r, **extra) for r, extra in zip(ledger, records)]
     trace = make_trace(rows, {"labels": ledger})
     valid = [r for r in ledger if r["valid"]]
     spec = None
     if valid and protocol:
-        fields = {(r["offset"], r["length"], r.get("mask")) for r in valid}
+        fields = {(r["offset"], r["length"], r.get("mask"), tuple(r.get("bits", ()))) for r in valid}
         if len(fields) == 1:
             spec = {
                 k: valid[0][k]
@@ -349,11 +354,15 @@ def prepare(raw: Trace, data: bytes, protocol: str, cfg: Config, limit: Optional
                     "basis",
                     "version",
                     "protocol_version",
+                    "start_bit",
+                    "bit_length",
                 )
                 if k in valid[0]
             }
     b = PAPER_B.get(protocol)
     digest = hashlib.sha256()
+    if "dli" in audit:
+        digest.update(repr(audit["dli"]).encode())
     ids = hashlib.sha256(hashlib.sha256(data).digest())
     for m in trace.messages:
         ids.update(repr((m.source_ids, m.unit)).encode())
@@ -386,21 +395,30 @@ def prepare(raw: Trace, data: bytes, protocol: str, cfg: Config, limit: Optional
         synthetic=any(m.direction_source in ("alternate", "csv") for m in rows),
         direction_sources=sorted({m.direction_source for m in rows}),
         truth_version=TRUTH_VERSION,
-        reference="internal decoder",
+        reference="DLI preset" if "dli" in audit else "internal decoder",
         settings=cfg.to_dict(),
         dropped_by_cleaning=dropped,
         cleaning_info=info,
-        **raw.audit,
+        **audit,
         **revision(),
     )
     return trace, meta
 
 
-def prepare_file(path: str, protocol: str, cfg: Config, limit: Optional[int]) -> tuple[Trace, dict]:
+def prepare_file(
+    path: str, protocol: str, cfg: Config, limit: Optional[int], *, dli: Optional[dict] = None
+) -> tuple[Trace, dict]:
     """Load exactly the bytes whose digest is recorded."""
     data = Path(path).read_bytes()
     path = str(path)
-    if path.lower().endswith(".csv"):
+    if dli is not None or path.lower().endswith((".bin", ".json")):
+        from rpkclust.io.dli import load_dli
+
+        if protocol:
+            raise ValueError("Select a DLI reference field instead of a network decoder.")
+        fmt = {".bin": "dli-bin", ".json": "dli-json"}.get(Path(path).suffix.lower(), "dli-hex")
+        raw = load_dli(data, fmt, dli or {})
+    elif path.lower().endswith(".csv"):
         raw = load_csv(data, cfg, strict=True)
     elif path.lower().endswith((".pcap", ".pcapng", ".cap")):
         raw = load_pcap(data, cfg)

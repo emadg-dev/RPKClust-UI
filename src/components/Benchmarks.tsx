@@ -57,7 +57,7 @@ export function Benchmarks({
   );
   const unique = new Map<string, number>();
   for (const { row } of batch?.results ?? [])
-    if (row?.v_measure != null) unique.set(row.sha256, row.v_measure);
+    if (row?.v_measure != null) unique.set(row.packet_sha256 ?? row.sha256, row.v_measure);
   const scores = [...unique.values()];
   const avg = scores.length ? scores.reduce((s, v) => s + v, 0) / scores.length : null;
   function save() {
@@ -73,6 +73,10 @@ export function Benchmarks({
         clusters: row?.clusters,
         boundary: row?.boundary,
         sha256: row?.sha256,
+        packet_sha256: row?.packet_sha256,
+        dli_preset: row?.dli_preset,
+        dli_variant: row?.dli_variant,
+        dli_field: row?.dli_field,
         id_hash: row?.id_hash,
         available: row?.available,
         shortfall: row?.shortfall,
@@ -112,7 +116,7 @@ export function Benchmarks({
           ))}
           <option value="all">All built-in collections</option>
         </select>
-        {collection === 'local' && (
+        {collection === 'local' && !catalog.catalog.local?.dli && (
           <select
             aria-label="Folder labels"
             value={protocol}
@@ -147,7 +151,13 @@ export function Benchmarks({
           Run {jobs.length} datasets
         </button>
       </div>
-      {collection === 'local' && (
+      {collection === 'local' && catalog.catalog.local?.dli && (
+        <p className="mb-4 text-xs text-muted">
+          DLI packet folder · {catalog.catalog.local.dli.label || 'No reference field'} · the same preset
+          applies to all files.
+        </p>
+      )}
+      {collection === 'local' && !catalog.catalog.local?.dli && (
         <p className="mb-4 text-xs text-muted">
           Each of the {jobs.length} eligible files will be sent to this server for analysis. Only select a
           protocol if it applies to the whole folder.
@@ -166,7 +176,7 @@ export function Benchmarks({
             </span>
             <span>
               Mean V-measure <strong className="ml-1 text-slate-100">{percent(avg)}</strong> ({scores.length}{' '}
-              unique files scored)
+              unique {scores.length === 1 ? 'dataset' : 'datasets'} scored)
             </span>
           </div>
           <Grid

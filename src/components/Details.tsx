@@ -47,6 +47,14 @@ function Ranking({ run }: { run: Run }) {
         items={{
           'Inferred offset / size': field(top),
           'Reference offset / size': field(run.meta.true_keyword),
+          ...(run.meta.true_keyword?.bit_length
+            ? {
+                'Bit offset / width': [
+                  run.meta.true_keyword.start_bit,
+                  run.meta.true_keyword.bit_length,
+                ].join(' / '),
+              }
+            : {}),
           'Reference in pool':
             run.candidates.true_in_pool == null ? '—' : run.candidates.true_in_pool ? 'Yes' : 'No',
           'Reference match': top?.match,
@@ -180,6 +188,18 @@ export function Details({
             items={{
               Source: plan.source.group,
               File: meta.file ?? plan.source.file,
+              ...(meta.dli
+                ? {
+                    'DLI preset': meta.dli.name,
+                    'DLI variant': meta.dli.variant,
+                    'Decoded transmission': meta.dli.mode,
+                    'Reference field': meta.dli.label || 'None',
+                    'Wire bits': meta.dli.wire_bits,
+                    'File padding (bits)': meta.dli.file_padding_bits,
+                    'Layout SHA-256': meta.dli.layout_sha256,
+                    'Packet SHA-256': meta.dli.packet_sha256,
+                  }
+                : {}),
               'Parsed payloads': number(load.n_raw),
               'Removed by cleaning': load.dropped_by_cleaning,
               'Modbus payloads shortened': load.cleaning_info.modbus_truncated ?? 0,
@@ -198,6 +218,24 @@ export function Details({
               'Labeled messages': labeled(run),
             }}
           />
+          {meta.dli && (
+            <details>
+              <summary>DLI packet layout</summary>
+              <Grid headers={['Logical field', 'Type', 'Bits']}>
+                {meta.dli.fields.map((f) => (
+                  <tr key={f.name}>
+                    <td className={f.name === meta.dli?.label ? 'text-mint' : ''}>{f.name}</td>
+                    <td>{f.type}</td>
+                    <td>{f.bits ?? 'Variable'}</td>
+                  </tr>
+                ))}
+              </Grid>
+              <p className="text-xs text-muted">
+                Packets have no recorded direction or time. Logical packets end with zero padding to the next
+                byte when needed.
+              </p>
+            </details>
+          )}
           {meta.synthetic && (
             <Alert>
               Some or all endpoints and times are synthetic. Session and pair metrics can reflect the order of
@@ -271,8 +309,9 @@ export function Details({
         <>
           <Facts
             items={{
-              'Ground truth':
-                meta.protocol === 'custom'
+              'Ground truth': meta.dli
+                ? 'DLI · ' + (meta.dli.label || 'No reference')
+                : meta.protocol === 'custom'
                   ? 'Input labels'
                   : meta.protocol.toUpperCase() + ' extraction rules',
               'Reference field': meta.true_keyword?.name,

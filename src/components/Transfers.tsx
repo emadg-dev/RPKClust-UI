@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { DliImport } from './DliImport';
 import type { SourceMeta } from '../types';
 import {
   Database,
@@ -28,7 +29,7 @@ import {
 } from '../workspace';
 import { Alert, button, Dialog, label, link, primary } from './ui';
 
-type Mode = 'Datasets' | 'Upload' | 'Paste hex';
+type Mode = 'Datasets' | 'Upload' | 'Paste hex' | 'DLI';
 
 export function ImportDialog({
   catalog,
@@ -67,7 +68,10 @@ export function ImportDialog({
     ) ?? [];
   function choose(f?: File) {
     setError('');
-    if (f && !supportedFile.test(f.name)) {
+    if (f && /\.(bin|json)$/i.test(f.name)) {
+      setFile(f);
+      setTab('DLI');
+    } else if (f && !supportedFile.test(f.name)) {
       setError('Unsupported extension. Choose a capture, CSV or hex text.');
       setFile(undefined);
     } else setFile(f);
@@ -100,12 +104,13 @@ export function ImportDialog({
   return (
     <Dialog title="Import data" onClose={close}>
       <div className="flex gap-1 rounded-xl bg-base p-1">
-        {(['Datasets', 'Upload', 'Paste hex'] as const).map((t) => (
+        {(['Datasets', 'Upload', 'Paste hex', 'DLI'] as const).map((t) => (
           <button
             key={t}
             aria-pressed={tab === t}
             className={`flex-1 rounded-lg px-2 py-2 text-[13px] font-medium ${tab === t ? 'bg-raised text-white' : 'text-muted hover:text-white'}`}
             onClick={() => {
+              if (t === 'Upload' && file && !supportedFile.test(file.name)) setFile(undefined);
               setTab(t);
               setError('');
             }}
@@ -114,7 +119,7 @@ export function ImportDialog({
           </button>
         ))}
       </div>
-      {tab !== 'Paste hex' && (
+      {tab !== 'Paste hex' && tab !== 'DLI' && (
         <div>
           <div className="flex items-center justify-between gap-2">
             <label className={`${button} cursor-pointer focus-within:ring-1 focus-within:ring-mint`}>
@@ -164,7 +169,22 @@ export function ImportDialog({
         </div>
       )}
       {error && <Alert>{error}</Alert>}
-      {tab === 'Datasets' ? (
+      {tab === 'DLI' ? (
+        <DliImport
+          builtins={catalog.dli_presets}
+          initialFile={file && /\.(bin|json)$/i.test(file.name) ? file : undefined}
+          current={current}
+          limit={limit}
+          start={start}
+          openFolder={(folder) => {
+            setFolder(folder);
+            setGroup('local');
+            setQuery('');
+            setProtocol('');
+            setTab('Datasets');
+          }}
+        />
+      ) : tab === 'Datasets' ? (
         <>
           <select
             aria-label="Dataset collection"
@@ -191,7 +211,14 @@ export function ImportDialog({
               onChange={(e) => setQuery(e.target.value)}
             />
           </div>
-          {group === 'local' && groundTruth}
+          {group === 'local' &&
+            (source?.dli ? (
+              <p className="text-xs text-muted">
+                DLI packet folder · {source.dli.label || 'No reference field'} · one preset for every file
+              </p>
+            ) : (
+              groundTruth
+            ))}
           <p className="text-xs text-muted">Select a dataset to analyze up to {limit} messages.</p>
           <div className="max-h-[42dvh] divide-y divide-edge overflow-auto">
             {items.map((item) => (
@@ -242,7 +269,7 @@ export function ImportDialog({
                 aria-label="Choose file"
                 type="file"
                 className="sr-only"
-                accept=".pcap,.pcapng,.cap,.csv,.txt,.hex,.input,.tsv"
+                accept=".pcap,.pcapng,.cap,.csv,.txt,.hex,.input,.tsv,.bin,.json"
                 onChange={(e) => {
                   choose(e.target.files?.[0]);
                   e.target.value = '';
@@ -253,7 +280,7 @@ export function ImportDialog({
                 {file?.name ?? 'Drop a file or browse'}
               </span>
               <span className="mt-1 block text-xs text-muted">
-                PCAP, PCAPNG, CSV or hex text · up to 16 MiB
+                PCAP, CSV, hex text or DLI packets · up to 16 MiB
               </span>
             </label>
           ) : (

@@ -114,6 +114,18 @@ Use **Import** for PCAP, PCAPNG, hex text or CSV files up to 16 MiB. For CSV sup
 
 **Pipeline** streams each step's status, time and output, including separate rankings for each direction. Select a step to pin its results during a run. **Rules** compares dataset-wide detector hits with per-message diagnostic checks. Filter by message IDs such as `0, 3, 6-9`, inspect overlapping fields or export counts to CSV. The aligned byte map extends through the last fired field or inferred keyword.
 
+### DLI Packet Builder
+
+Open **Import → DLI**, select the preset and frame variant used for generation, then choose the downloaded `.bin` or a complete packet result JSON. **Add preset** accepts pasted or uploaded protocol 1.0, project 1 and Standards Library 2.0 JSON. Custom definitions stay in this browser. Check the suggested reference field or skip evaluation.
+
+Try the [Aurora preset](tests/fixtures/aurora.protocol.json) with its [51 packets](tests/fixtures/aurora.bin) in the dashboard or run the same example locally.
+
+```bash
+python -m rpkclust.cli run tests/fixtures/aurora.bin --dli-preset tests/fixtures/aurora.protocol.json --dli-field Opcode --limit 51 --out out/aurora
+```
+
+The [DLI import guide in Persian](docs/dli-import-fa.md) covers the 24 presets, 56 frame layouts, folder benchmarks, bit lengths and evaluation limits.
+
 ### Audit v2
 
 The [implementation report in Persian](docs/audit-fa/04-implementation.md) documents the measurement protocol and the remaining Figure 1 mismatch. Plain hex defaults to unknown direction. Set `hex_mode` to `alternate` for synthetic examples. Select `message_unit=application` for DNP3 transport reassembly or multi-unit Modbus frames. The dashboard exposes both choices in Settings.
