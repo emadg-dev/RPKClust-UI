@@ -9,7 +9,7 @@ from rpkclust.model import Hit
 
 class SparseDetector:
     name: str = "sparse"
-    lengths = (1, 2)
+    lengths = (2, 1)
 
     def check(self, slices: List[bytes], ctx: Context) -> Optional[Hit]:
         if not slices:
