@@ -56,6 +56,7 @@ export interface PipelineStage {
 export interface TrueKeyword {
   offset: number;
   length: number;
+  mask?: number;
   region?: string | null;
   name?: string | null;
   bits?: number[] | null;
@@ -228,8 +229,38 @@ export interface Stage2Row {
   bits: BitsInfo;
 }
 
+export interface FieldLocation {
+  offset: number;
+  length: number;
+  mask?: number;
+  required_header?: string;
+}
+
+export interface KeywordRepair {
+  reason: 'keep' | 'prefix' | 'fragmentation' | 'length' | 'option';
+  changed: boolean;
+  before: FieldLocation;
+  after: FieldLocation;
+  messages: number;
+  distinct: number;
+  withheld?: string;
+  entropy_retained?: number;
+  length_evidence?: boolean;
+  option_count?: number;
+  header_support?: number;
+  chain_support?: number;
+  mask_search?: {
+    length_nmi: number;
+    best_nmi: number;
+    best_masks: number[];
+    equivalent: number[];
+  };
+}
+
 export interface Stage2Direction {
-  winner: { offset: number; length: number } | null;
+  winner: FieldLocation | null;
+  winner_match?: Stage2Row['match'];
+  repair?: KeywordRepair;
   rows: Stage2Row[];
 }
 
@@ -240,7 +271,7 @@ export interface ClusterRow {
 }
 
 export interface ClusterDirection {
-  keyword: { offset: number; length: number } | null;
+  keyword: FieldLocation | null;
   clusters: ClusterRow[];
   none: number;
   unclassified: number;
@@ -272,7 +303,12 @@ export interface MetricsSummary {
   field_matches: FieldMatches;
   per_direction: Record<
     string,
-    { homogeneity: number | null; completeness: number | null; v_measure: number | null; field_matches: FieldMatches }
+    {
+      homogeneity: number | null;
+      completeness: number | null;
+      v_measure: number | null;
+      field_matches: FieldMatches;
+    }
   >;
   available: boolean;
   homogeneity: number | null;
@@ -329,6 +365,7 @@ export interface MessageSummary {
     payload_basis?: 'frame';
     inferred_offset: number | null;
     inferred_length: number | null;
+    inferred_mask?: number | null;
     match: 'exact' | 'partial' | 'miss' | 'missing' | null;
     bit_ranges?: [number, number][];
     command_offset?: number | null;
@@ -492,7 +529,8 @@ export interface CandidatePath {
 export interface FinalInfo {
   cluster: string;
   cluster_size: number;
-  keyword: { offset: number; length: number } | null;
+  keyword: FieldLocation | null;
+  repair?: KeywordRepair;
   label: string | null;
   cluster_pure: boolean | null;
 }

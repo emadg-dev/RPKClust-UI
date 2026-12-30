@@ -27,7 +27,9 @@ function Ranking({ run }: { run: Run }) {
   const [dir, setDir] = useState(directions[0]);
   const first = run.stage1[dir] ?? run.stage1.both;
   const second = run.stage2[dir] ?? run.stage2.both;
+  const repair = second?.repair;
   const top = winner(run, dir);
+  const rankedBits = second?.rows[0]?.bits;
   const counts = (run.metrics.per_direction[dir] ?? run.metrics.per_direction.both)?.field_matches;
   return (
     <>
@@ -44,6 +46,50 @@ function Ranking({ run }: { run: Run }) {
         ))}
       </div>
       {!top && <Alert>No ranked keyword for this direction. These messages are unclassified.</Alert>}
+      {repair?.reason && (
+        <div className="rounded-xl border border-edge bg-base/40 p-4">
+          <h2 className="mb-2">{repair.changed ? 'Keyword updated' : 'Original keyword retained'}</h2>
+          <Facts
+            items={{
+              'Ranked field': field(repair.before),
+              'Selected field': field(repair.after),
+              'Window decision': repair.withheld
+                ? 'Prefix change withheld across directions'
+                : {
+                    keep: 'Keep ranking',
+                    prefix: 'Shorten prefix',
+                    length: 'Skip length byte',
+                    fragmentation: 'Reduce excessive splits',
+                    option: 'Recurring TLV option',
+                  }[repair.reason],
+              'Distinct values / messages': `${repair.distinct} / ${repair.messages}`,
+              ...(repair.entropy_retained != null
+                ? { 'Entropy retained': percent(repair.entropy_retained) }
+                : {}),
+              ...(repair.after.required_header
+                ? {
+                    'Required tag and length': repair.after.required_header,
+                    'Header coverage': percent(repair.header_support),
+                    'Three-option coverage': percent(repair.chain_support),
+                  }
+                : {}),
+              ...(repair.mask_search?.best_masks
+                ? {
+                    'Length NMI · byte / best': `${repair.mask_search.length_nmi.toFixed(3)} / ${repair.mask_search.best_nmi.toFixed(3)}`,
+                    'Best masks': repair.mask_search.best_masks.map((m) => '0x' + m.toString(16)).join(', '),
+                    'Masks equivalent to whole byte':
+                      repair.mask_search.equivalent.map((m) => '0x' + m.toString(16)).join(', ') || 'None',
+                  }
+                : {}),
+            }}
+          />
+          {repair.changed && (
+            <p className="mt-2 text-xs text-muted">
+              Posterior scores below describe the original shortlist. The selected field uses a recovery rule.
+            </p>
+          )}
+        </div>
+      )}
       <Facts
         items={{
           'Inferred offset / size': field(top),
@@ -97,7 +143,7 @@ function Ranking({ run }: { run: Run }) {
         </details>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2>Stage 2 · Final ranking</h2>
+        <h2>Stage 2 · {repair?.changed ? 'Original ranking' : 'Final ranking'}</h2>
         <span className="text-xs text-muted">Bit-use weight ×{String(run.plan.config.bituse_weight)}</span>
       </div>
       <Grid
@@ -113,7 +159,7 @@ function Ranking({ run }: { run: Run }) {
         ]}
       >
         {second?.rows.map((r) => (
-          <tr key={r.rank} className={r.rank === 1 ? 'text-mint' : ''}>
+          <tr key={r.rank} className={r.rank === 1 && !repair?.changed ? 'text-mint' : ''}>
             <td>{r.rank}</td>
             <td>
               {field(r)}
@@ -129,8 +175,9 @@ function Ranking({ run }: { run: Run }) {
         ))}
       </Grid>
       <p className="text-xs leading-5 text-muted">
-        Offsets start at zero. Masked fields count as partial matches. TLV positions describe observed fields
-        and can vary across messages. Posterior is a model score. Use cluster quality to check against labels.
+        Offsets start at zero. Exact matches require the same span and bit mask. TLV positions describe
+        observed fields and can vary across messages. Posterior is a model score. Use cluster quality to check
+        against labels.
       </p>
       <div className="divide-y divide-edge">
         <details>
@@ -194,16 +241,16 @@ function Ranking({ run }: { run: Run }) {
             ))}
           </Grid>
         </details>
-        {top && (
+        {rankedBits && (
           <details>
-            <summary>Bit use for the winning field</summary>
-            <Facts items={{ MSB: top.bits.msb, D: top.bits.D, 'D max': top.bits.D_max }} />
+            <summary>Bit use for the highest ranked field</summary>
+            <Facts items={{ MSB: rankedBits.msb, D: rankedBits.D, 'D max': rankedBits.D_max }} />
             <Grid headers={['Index', 'q(k)', 'p(k)']}>
-              {top.bits.q_k.map((q, i) => (
+              {rankedBits.q_k.map((q, i) => (
                 <tr key={i}>
                   <td>{i}</td>
                   <td>{percent(q)}</td>
-                  <td>{percent(top.bits.p_k[i])}</td>
+                  <td>{percent(rankedBits.p_k[i])}</td>
                 </tr>
               ))}
             </Grid>

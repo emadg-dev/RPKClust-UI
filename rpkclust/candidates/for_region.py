@@ -20,7 +20,7 @@ def generate_for_candidates(
     config: Config,
     direction: str = "both"
 ) -> Tuple[List[Candidate], Dict[str, Any]]:
-    if boundary_b <= 0 or not messages:
+    if not messages or (boundary_b <= 0 and not config.expand_windows):
         return [], {"excluded_bytes": [], "sparse_bytes": [], "available_S": [],
                     "exclusion_reasons": {}}
 
@@ -62,15 +62,24 @@ def generate_for_candidates(
     candidates = []
     dropped = {}
     one_side = []
+    expanded = []
+    limit = boundary_b
+    if config.expand_windows:
+        limit = min(min(len(m.data) for m in target_msgs), boundary_b + config.repair_lookahead)
+    # Relax only constant padding. Keep semantic exclusions such as checksums.
+    padding = {i for i in effective_excluded if set(exclusion_reasons.get(i, [])) == {"constant"}}
+    relaxed = S | padding | set(range(boundary_b, limit))
     for length in config.fo_lengths_for_candidates:
-        for start in range(boundary_b):
+        extra = config.expand_windows and length in (1, 2)
+        stop = limit if extra else boundary_b
+        for start in range(stop):
             end = start + length
             cause = None
-            if end > boundary_b:
+            if end > stop:
                 cause = "beyond_boundary"
-            elif start % length:
+            elif start % length and not extra:
                 cause = "not_aligned"
-            elif not is_continuous(S, start, length):
+            elif not is_continuous(relaxed if extra else S, start, length):
                 cause = "semantic_exclusion"
             else:
                 values = [m.data[start:end] for m in target_msgs]
@@ -89,9 +98,12 @@ def generate_for_candidates(
                 dropped.setdefault(cause, []).append([start, length])
             else:
                 candidates.append(Candidate("FOR", start, length, direction=direction))
+                if extra and (end > boundary_b or start % length or not is_continuous(S, start, length)):
+                    expanded.append([start, length])
 
     diagnostics = {
         "boundary_b": boundary_b, "removed": dropped, "constant_side": one_side,
+        "expanded": expanded,
         "overlap_policy": "sparse restores bytes except checksum",
         "excluded_bytes": sorted(effective_excluded),
         "sparse_bytes": sorted(sparse_bytes),

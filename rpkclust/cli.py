@@ -103,8 +103,18 @@ def main() -> None:
             if kw and kw.candidate:
                 c = kw.candidate
                 type_info = f" (Type: 0x{c.tlv_type.hex()})" if c.tlv_type else ""
-                print(f"[+] Keyword [{d_name}]: {c.region} offset={c.offset}, len={c.length}{type_info} | Posterior P(K=1)={kw.posterior:.4f}")
-                print(f"    p_f={kw.p_f:.4f}, p_bit={kw.p_bit:.4f}, p_offset={kw.p_offset:.4f}")
+                if c.mask is not None:
+                    type_info += f" mask=0x{c.mask:02x}"
+                if c.required_header:
+                    type_info += f" header={c.required_header.hex()}"
+                score = (f"Posterior P(K=1)={kw.posterior:.4f}" if kw.posterior is not None
+                         else f"Repaired ({'mask' if c.mask else kw.repair['reason']})")
+                print(f"[+] Keyword [{d_name}]: {c.region} offset={c.offset}, len={c.length}{type_info} | {score}")
+                if kw.posterior is not None:
+                    print(f"    p_f={kw.p_f:.4f}, p_bit={kw.p_bit:.4f}, p_offset={kw.p_offset:.4f}")
+                else:
+                    before = kw.repair["before"]
+                    print(f"    Original ranking selected offset={before['offset']}, len={before['length']}")
 
         records = evaluated_labels(trace, result.keywords)
         Path(args.out, "manifest.json").write_text(json.dumps({**meta, **trace.audit,

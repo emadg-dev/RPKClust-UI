@@ -9,6 +9,16 @@ import type {
 } from './types';
 
 export interface ScoringOptions {
+  keyword_repair: 'off' | 'conservative' | 'extended';
+  expand_windows: boolean;
+  infer_masks: boolean;
+  repair_min_messages: number;
+  repair_lookahead: number;
+  repair_tlv_lookback: number;
+  repair_prefix_entropy: number;
+  repair_fragment_ratio: number;
+  repair_header_support: number;
+  repair_chain_support: number;
   dimension_capacity: boolean;
   min_cluster_entropy: number;
   similarity_coverage: boolean;
@@ -295,10 +305,22 @@ export const number = (n: number) => n.toLocaleString('en-US');
 export const errorText = (err: unknown) => (err instanceof Error ? err.message : String(err));
 export const labeled = (run: Run) => run.messages.filter((m) => m.label != null).length;
 export const total = (run: Run) => run.stages.reduce((s, item) => s + item.ms, 0);
-export const winner = (run: Run, dir: string) =>
-  run.load.per_direction[dir] ? (run.stage2[dir] ?? run.stage2.both)?.rows[0] : undefined;
-export const field = (row?: { offset: number; length: number } | null) =>
-  row ? `${row.offset} / ${row.length} B` : '—';
+export function winner(run: Run, dir: string) {
+  const stage = run.stage2[dir] ?? run.stage2.both;
+  if (!run.load.per_direction[dir] || !stage?.winner) return;
+  const original = stage.rows[0];
+  return {
+    ...stage.winner,
+    region: original?.region,
+    posterior: stage.repair?.changed ? null : original?.posterior,
+    match: stage.winner_match ?? original?.match,
+    repaired: stage.repair?.changed,
+  };
+}
+export const field = (row?: { offset: number; length: number; mask?: number } | null) =>
+  row
+    ? `${row.offset} / ${row.length} B${row.mask ? ' & 0x' + row.mask.toString(16).padStart(2, '0') : ''}`
+    : '—';
 
 export function groups(run: Run): Group[] {
   const metrics = new Map(run.metrics.per_cluster.map((c) => [c.cluster, c]));

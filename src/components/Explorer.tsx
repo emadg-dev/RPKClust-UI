@@ -110,6 +110,9 @@ function Inspect({ run, msg, close }: { run: Run; msg: MessageSummary; close: ()
       <Facts
         items={{
           'Ground truth': msg.label,
+          ...(msg.truth.inferred_mask != null && {
+            'Inferred mask': '0x' + msg.truth.inferred_mask.toString(16).padStart(2, '0'),
+          }),
           ...(msg.truth.name && { 'Reference field': msg.truth.name }),
           ...(msg.truth.warning && { 'Reference warning': msg.truth.warning.replaceAll('_', ' ') }),
           ...(msg.truth.raw_hex && { 'Reference bytes': msg.truth.raw_hex }),
@@ -162,7 +165,8 @@ function Inspect({ run, msg, close }: { run: Run; msg: MessageSummary; close: ()
             [msg.truth.payload_basis === 'frame' ? 'Offset in captured frame' : 'Offset in original payload']:
               msg.truth.payload_offset,
           }),
-          'Reference mask': msg.truth.mask == null ? null : '0x' + msg.truth.mask.toString(16).padStart(2, '0'),
+          'Reference mask':
+            msg.truth.mask == null ? null : '0x' + msg.truth.mask.toString(16).padStart(2, '0'),
           Timestamp: msg.ts,
           'Keyword value offset / size':
             msg.truth.inferred_offset == null

@@ -4,6 +4,16 @@ import { type Config, type ScoringOptions, errorText } from '../workspace';
 import { Alert, button, Dialog, label, link, primary } from './ui';
 
 const previous: ScoringOptions = {
+  keyword_repair: 'off',
+  expand_windows: false,
+  infer_masks: false,
+  repair_min_messages: 32,
+  repair_lookahead: 4,
+  repair_tlv_lookback: 16,
+  repair_prefix_entropy: 0.8,
+  repair_fragment_ratio: 0.25,
+  repair_header_support: 0.95,
+  repair_chain_support: 0.9,
   dimension_capacity: false,
   min_cluster_entropy: 0,
   similarity_coverage: false,
@@ -22,6 +32,14 @@ const tuning: Record<string, [string, number, number, number, string]> = {
   bituse_weight: ['Bit-use weight', 0.5, 1, 0.05, '0.5–1 · Full weight is 1. Bit-use is always active.'],
 };
 const adjustments: Record<string, [string, string]> = {
+  expand_windows: [
+    'Expand candidate windows',
+    'Test unaligned pairs, constant padding and bytes beyond the boundary within the candidate limit.',
+  ],
+  infer_masks: [
+    'Infer bit masks',
+    'Test contiguous bits on single-byte winners. Keep the whole byte when the best masks tie.',
+  ],
   dimension_capacity: [
     'Account for field width',
     'Check distinct values against the number a field can hold.',
@@ -36,7 +54,18 @@ const adjustments: Record<string, [string, string]> = {
   ],
 };
 
+const recoveryLimits: Record<string, [string, number, number, number]> = {
+  repair_min_messages: ['Minimum messages', 2, 1000000, 1],
+  repair_lookahead: ['Bytes past boundary', 0, 256, 1],
+  repair_tlv_lookback: ['TLV lookback (bytes)', 0, 256, 1],
+  repair_prefix_entropy: ['Minimum retained entropy', 0, 1, 0.01],
+  repair_fragment_ratio: ['Minimum distinct ratio', 0, 1, 0.01],
+  repair_header_support: ['Minimum header coverage', 0, 1, 0.01],
+  repair_chain_support: ['Minimum TLV chain coverage', 0, 1, 0.01],
+};
+
 const limits: Record<string, [string, number, number, number]> = {
+  ...recoveryLimits,
   stage1_top_k: ['Stage 1 top K', 1, 256, 1],
   max_candidates: ['Candidate limit', 1, 256, 1],
   sim_sample_pairs: ['Similarity pair limit', 1, 500000, 1],
@@ -51,6 +80,14 @@ const limits: Record<string, [string, number, number, number]> = {
 };
 
 const modes: Record<string, [string, Record<string, string>]> = {
+  keyword_repair: [
+    'Keyword recovery',
+    {
+      off: 'Off · original ranking',
+      conservative: 'Conservative',
+      extended: 'Extended · allow shorter prefixes',
+    },
+  ],
   direction_mode: [
     'Direction mode',
     { port: 'Lower port', first_packet: 'First sender', none: 'Alternating' },
@@ -301,6 +338,13 @@ export function Settings({
             </div>
             {values.method === 'improved' ? (
               <>
+                <div className="mt-4 grid items-end gap-3 sm:grid-cols-2">
+                  {choice('keyword_repair')}
+                  <p className="text-xs leading-5 text-muted">
+                    Conservative checks for length bytes, excessive splits and recurring TLV options. Extended
+                    can also shorten the winning window.
+                  </p>
+                </div>
                 <div className="my-4 grid gap-4 sm:grid-cols-2">
                   {Object.entries(tuning).map(([k, [title, min, max, step, hint]]) => (
                     <label key={k}>
@@ -336,6 +380,10 @@ export function Settings({
                     </label>
                   ))}
                 </div>
+                <details className="mt-4 border-t border-edge">
+                  <summary>Recovery thresholds</summary>
+                  <div className="grid gap-3 sm:grid-cols-2">{Object.keys(recoveryLimits).map(numeric)}</div>
+                </details>
               </>
             ) : (
               <p className="mt-2 text-sm text-muted">
@@ -393,8 +441,8 @@ export function Settings({
               </div>
               <p className="mt-2 text-xs leading-5 text-muted">
                 Application mode reassembles DNP3, separates Modbus and BGP messages, removes SMB prefixes,
-                includes SMB datagrams and splits SMB2 commands. For EtherCAT it scores each datagram.
-                Frame mode scores the first EtherCAT command. Reference checks affect scores only.
+                includes SMB datagrams and splits SMB2 commands. For EtherCAT it scores each datagram. Frame
+                mode scores the first EtherCAT command. Reference checks affect scores only.
               </p>
               <div className="mt-4 grid gap-3 sm:grid-cols-2">
                 {Object.keys(switches)

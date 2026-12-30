@@ -62,6 +62,10 @@ def _snapshot(stage: str, result: Any) -> tuple[dict, list[dict]]:
         if result.ranking:
             facts.update({"Winning offset": result.candidate.offset,
                           "Bytes": result.candidate.length, "Posterior": result.posterior})
+            if result.repair.get("changed"):
+                facts["Recovery"] = "mask" if result.candidate.mask else result.repair["reason"]
+                if result.candidate.mask:
+                    facts["Mask"] = hex(result.candidate.mask)
         return facts, [
             {"Rank": i, **_field(row["candidate"]), "P(bit)": row["p_bit"],
              "Weighted bit": row["effective_bit"], "P(offset)": row["p_offset"], "Posterior": row["posterior"]}

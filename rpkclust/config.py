@@ -78,6 +78,16 @@ class Config:
     similarity_coverage: bool = False
     unique_partitions: bool = False
     bituse_weight: float = 1.0
+    keyword_repair: str = "off"  # off | conservative | extended
+    expand_windows: bool = False
+    infer_masks: bool = False
+    repair_min_messages: int = 32
+    repair_lookahead: int = 4
+    repair_tlv_lookback: int = 16
+    repair_prefix_entropy: float = 0.8
+    repair_fragment_ratio: float = 0.25
+    repair_header_support: float = 0.95
+    repair_chain_support: float = 0.90
 
     # Stage 2 Self-constraints
     pos_for: Tuple[float, float, float] = (0.95, 0.01, 0.70)  # base, slope, floor
@@ -105,15 +115,26 @@ class Config:
             raise ValueError("Invalid reference_validation")
         if self.stage1_normalize is None:
             self.stage1_normalize = self.method == "paper"
-        for key in ("dimension_capacity", "similarity_coverage", "unique_partitions"):
+        if self.keyword_repair not in ("off", "conservative", "extended"):
+            raise ValueError("Invalid keyword_repair")
+        for key, lower, upper in (("repair_min_messages", 2, 1000000), ("repair_lookahead", 0, 256),
+                                  ("repair_tlv_lookback", 0, 256)):
+            value = getattr(self, key)
+            if type(value) is not int or not lower <= value <= upper:
+                raise ValueError(f"{key} must be an integer between {lower} and {upper}")
+        for key in ("dimension_capacity", "similarity_coverage", "unique_partitions", "expand_windows", "infer_masks"):
             if type(getattr(self, key)) is not bool:
                 raise ValueError(f"Invalid {key}")
-        for key, lower in (("min_cluster_entropy", 0.0), ("bituse_weight", 0.5)):
+        for key, lower in (("min_cluster_entropy", 0.0), ("bituse_weight", 0.5),
+                           ("repair_prefix_entropy", 0.0), ("repair_fragment_ratio", 0.0),
+                           ("repair_header_support", 0.0), ("repair_chain_support", 0.0)):
             value = getattr(self, key)
             if type(value) not in (int, float) or not lower <= value <= 1:
                 raise ValueError(f"{key} must be between {lower} and 1")
             setattr(self, key, float(value))
         if self.method != "improved":
+            self.keyword_repair = "off"
+            self.expand_windows = self.infer_masks = False
             self.dimension_capacity = self.similarity_coverage = self.unique_partitions = False
             self.min_cluster_entropy = 0.0
             self.bituse_weight = 1.0

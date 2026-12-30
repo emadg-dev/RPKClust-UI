@@ -69,8 +69,8 @@ def _format_pipeline_output(
             d: None
             if kw is None
             else {
-                "offset": kw.candidate.offset if kw and kw.candidate else None,
-                "length": kw.candidate.length if kw and kw.candidate else None,
+                **kw.candidate.location(),
+                "repair": kw.repair,
                 "region": kw.candidate.region if kw and kw.candidate else None,
                 "posterior": kw.posterior if kw else 0.0,
                 "p_bit": kw.p_bit if kw else 0.0,
@@ -204,8 +204,10 @@ def _cmd_pipeline_trace(data: dict, config: Config) -> dict:
         overview["metrics"]["per_direction"] = report["per_direction"]
         overview["metrics"]["field_matches"] = report["field_matches"]
         for direction, key in report["inferred_keywords"].items():
-            rows = overview["stage2"][direction]["rows"]
-            if rows:
+            stage = overview["stage2"][direction]
+            stage["winner_match"] = key["match"]
+            rows = stage["rows"]
+            if rows and not key["repair"].get("changed"):
                 rows[0].update(match=key["match"], is_true=key["match"] == "exact")
     overview["metrics"]["coverage"] = meta["coverage"]
     if data.get("workspace"):
@@ -254,7 +256,7 @@ def _cmd_message_trace(data: dict, config: Config) -> dict:
         boundary_B=capture.boundary.B,
         v_measure=capture.metrics[2],
         inferred_keywords={
-            d: {"offset": kw.candidate.offset, "length": kw.candidate.length}
+            d: kw.candidate.location()
             for d, kw in capture.stage2.items()
             if kw
         },

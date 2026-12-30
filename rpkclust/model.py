@@ -65,6 +65,16 @@ class Candidate:
 
     # Message ID -> (type start, exclusive end) from the accepted parse.
     occurrences: Optional[Dict[int, Tuple[int, int]]] = field(default=None, hash=False, repr=False)
+    mask: Optional[int] = None
+    required_header: bytes = b""
+
+    def __post_init__(self) -> None:
+        if self.mask is not None and (
+            self.region != "FOR" or self.length != 1 or type(self.mask) is not int or not 0 < self.mask < 255
+        ):
+            raise ValueError("Expected a nonempty sub-byte mask on a one-byte FOR candidate")
+        if self.required_header and (self.region != "FOR" or self.offset < len(self.required_header)):
+            raise ValueError("Invalid fixed keyword header")
 
     def extract(self, m: Message) -> Optional[bytes]:
         """
@@ -76,7 +86,11 @@ class Candidate:
         """
         if self.region == "FOR":
             end = self.offset + self.length
+            if self.required_header and m.data[self.offset - len(self.required_header):self.offset] != self.required_header:
+                return None
             if len(m.data) >= end:
+                if self.mask is not None:
+                    return bytes([m.data[self.offset] & self.mask])
                 return m.data[self.offset:end]
             return None
         elif self.region == "NFOR":
@@ -113,7 +127,17 @@ class Candidate:
         return None
 
     def key(self) -> Tuple:
-        return (self.region, self.offset, self.length, self.kind, self.tlv_type, self.t_len, self.l_len)
+        key = (self.region, self.offset, self.length, self.kind, self.tlv_type, self.t_len, self.l_len)
+        return key + (self.mask, self.required_header) if self.mask or self.required_header else key
+
+    def location(self) -> Dict[str, Any]:
+        """Return JSON-safe coordinates, including constraints only where applicable."""
+        coords: Dict[str, Any] = {"offset": self.offset, "length": self.length}
+        if self.mask is not None:
+            coords["mask"] = self.mask
+        if self.required_header:
+            coords["required_header"] = self.required_header.hex()
+        return coords
 
 @dataclass(frozen=True)
 class BoundaryResult:
@@ -143,11 +167,12 @@ class Stage1Result:
 class KeywordResult:
     direction: str
     candidate: Candidate
-    posterior: float
-    p_bit: float
-    p_offset: float
-    p_f: float
+    posterior: Optional[float]
+    p_bit: Optional[float]
+    p_offset: Optional[float]
+    p_f: Optional[float]
     ranking: List[Dict[str, Any]] = field(default_factory=list)
+    repair: Dict[str, Any] = field(default_factory=dict)
 
 @dataclass(frozen=True)
 class Result:

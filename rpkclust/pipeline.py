@@ -19,6 +19,7 @@ from rpkclust.boundary import find_boundary
 from rpkclust.candidates import generate_candidates
 from rpkclust.constraints.stage1 import evaluate_stage1
 from rpkclust.constraints.stage2 import evaluate_stage2, rank_pairs
+from rpkclust.constraints.repair import refine_keywords
 from rpkclust.cluster import cluster_messages
 from rpkclust.metrics import evaluate_clusters_against_messages
 
@@ -133,13 +134,22 @@ def run_pipeline(
     shared = {}
     pair_ranking = []
 
-    def select(direction: str) -> Optional[KeywordResult]:
+    def ranked(direction: str) -> Optional[KeywordResult]:
         nonlocal pair_ranking
         if direction == "c2s" and "s2c" in stage1_results and config.method != "legacy":
             shared["joint"], pair_ranking = rank_pairs(messages, stage1_results, candidates, config)
         if direction in shared.get("joint", {}):
             return shared["joint"][direction]
         return evaluate_stage2(messages, stage1_results[direction], config, direction)
+
+    def select(direction: str) -> Optional[KeywordResult]:
+        if config.keyword_repair == "off" and not config.infer_masks:
+            return ranked(direction)
+        # A conservative veto is joint. Resolve both sides before emitting the first winner.
+        if "refined" not in shared:
+            original = {side: ranked(side) for side in directions_to_run}
+            shared["refined"] = refine_keywords(messages, boundary.B, original, config)
+        return shared["refined"][direction]
 
     inference_complete = False
     if cand_boundary is not None:
@@ -205,6 +215,7 @@ def run_pipeline(
         },
         "cand_diagnostics": cand_diagnostics,
         "directions": directions_to_run, "pair_ranking": pair_ranking,
+        "keyword_repair": {d: kw.repair for d, kw in keywords.items() if kw and kw.repair},
     }
 
     capture_obj: Optional[PipelineCapture] = None
@@ -269,8 +280,8 @@ def run_pipeline(
                     kw_dump[d_name] = None
                 else:
                     kw_dump[d_name] = {
-                        "offset": kw_res.candidate.offset,
-                        "length": kw_res.candidate.length,
+                        **kw_res.candidate.location(),
+                        "repair": kw_res.repair,
                         "region": kw_res.candidate.region,
                         "posterior": kw_res.posterior,
                         "p_bit": kw_res.p_bit,

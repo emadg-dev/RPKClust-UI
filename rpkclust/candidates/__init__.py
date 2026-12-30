@@ -2,6 +2,7 @@
 Candidate generation module merging FOR and NFOR keyword candidate fields.
 """
 
+from itertools import zip_longest
 from typing import List, Tuple, Dict, Any, Optional
 from rpkclust.model import Message, Candidate, BoundaryResult
 from rpkclust.config import Config
@@ -49,8 +50,28 @@ def generate_candidates(
     # Sort primarily by offset, then by length
     merged.sort(key=lambda c: (c.offset, c.length))
 
-    removed = merged[config.max_candidates:]
-    merged = merged[:config.max_candidates]
+    cap = config.max_candidates
+    if config.expand_windows and len(merged) > cap:
+        # Reserve up to a quarter of the pool for exceptions and late windows.
+        extra = {tuple(span) for span in for_diag.get("expanded", [])}
+        regular = [c for c in merged if c.region != "FOR" or (c.offset, c.length) not in extra]
+        keep = {c.key() for c in regular[:cap - cap // 4]}
+        rest = [c for c in merged if c.key() not in keep]
+        # Alternate boundary probes with newly allowed header fields so that
+        # a long header cannot crowd out every padded or unaligned window.
+        near = sorted(rest, key=lambda c: (abs(c.offset - boundary.B) * c.length, c.length))
+        early = [c for c in rest if c.region == "FOR" and (c.offset, c.length) in extra]
+        for pair in zip_longest(near, early):
+            for candidate in pair:
+                if candidate is not None and len(keep) < cap:
+                    keep.add(candidate.key())
+            if len(keep) == cap:
+                break
+        removed = [c for c in merged if c.key() not in keep]
+        merged = [c for c in merged if c.key() in keep]
+    else:
+        removed = merged[cap:]
+        merged = merged[:cap]
 
     diagnostics = {
         "for_count": len(for_cands),

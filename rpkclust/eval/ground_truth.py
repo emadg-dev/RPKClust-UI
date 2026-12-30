@@ -659,8 +659,8 @@ def benchmark_result(trace: Trace, meta: dict, result: Result) -> dict:
         if kw:
             c = kw.candidate
             inferred[direction] = dict(
-                offset=c.offset,
-                length=c.length,
+                **c.location(),
+                repair=kw.repair,
                 region=c.region,
                 posterior=kw.posterior,
                 match=next(

@@ -41,7 +41,7 @@ def keyword_ranges(message: Message, keyword: Optional[KeywordResult]) -> List[T
     c = keyword.candidate
     if c.region == "FOR":
         end = c.offset + c.length
-        return [(c.offset, end)] if end <= len(message.data) else []
+        return [(c.offset, end)] if c.extract(message) is not None else []
     bounds = nfor_covered_range(c, message)
     if bounds is None:
         return []
@@ -55,20 +55,23 @@ def keyword_ranges(message: Message, keyword: Optional[KeywordResult]) -> List[T
     return ranges
 
 
-def match_field(spec: Optional[dict], offset: int, length: int) -> Optional[str]:
+def match_field(spec: Optional[dict], offset: int, length: int, mask: Optional[int] = None) -> Optional[str]:
     """Compare physical byte spans. A whole byte cannot exactly select masked bits."""
     if not spec or spec.get("offset") is None:
         return None
     start, width = spec["offset"], spec["length"]
-    if (offset, length) == (start, width) and not (spec.get("mask") or spec.get("bits")):
-        return "exact"
+    if (offset, length) == (start, width):
+        if mask == spec.get("mask") and (mask is not None or not spec.get("bits")):
+            return "exact"
+        if mask and spec.get("mask") and not (mask & spec["mask"]):
+            return "miss"
     return "partial" if start < offset + length and offset < start + width else "miss"
 
 
 def candidate_span(c: Candidate, m: Message) -> Optional[tuple[int, int]]:
     """Locate a window or the value part of this message's accepted TLV."""
     if c.tlv_type is None:
-        return (c.offset, c.length) if c.offset + c.length <= len(m.data) else None
+        return (c.offset, c.length) if c.extract(m) is not None else None
     bounds = nfor_covered_range(c, m)
     if not bounds:
         return None
@@ -82,9 +85,10 @@ def message_reference(row: dict, msg: Message, keyword: Optional[KeywordResult])
     span = candidate_span(keyword.candidate, msg) if keyword and keyword.ranking else None
     match = None
     if row.get("valid") and row.get("offset") is not None:
-        match = match_field(row, *span) if span else "missing"
+        match = match_field(row, *span, keyword.candidate.mask) if span else "missing"
     return dict(
-        row, match=match, inferred_offset=span[0] if span else None, inferred_length=span[1] if span else None
+        row, match=match, inferred_offset=span[0] if span else None, inferred_length=span[1] if span else None,
+        inferred_mask=keyword.candidate.mask if span else None,
     )
 
 

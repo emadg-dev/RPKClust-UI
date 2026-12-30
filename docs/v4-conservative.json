@@ -1,0 +1,6 @@
+{
+  "method": "improved",
+  "keyword_repair": "conservative",
+  "expand_windows": false,
+  "infer_masks": false
+}

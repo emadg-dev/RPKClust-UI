@@ -1026,9 +1026,8 @@ def _stage2_section(capture: PipelineCapture, config: Config,
                 "p_k": bits.get("p_k", []),
             },
         })
-    winner = ({"offset": kw.candidate.offset, "length": kw.candidate.length}
-              if kw.candidate else None)
-    return {"winner": winner, "rows": rows}
+    winner = kw.candidate.location() if kw.candidate else None
+    return {"winner": winner, "rows": rows, **({"repair": kw.repair} if kw.repair else {})}
 
 
 def _cluster_section(capture: PipelineCapture, direction: str
@@ -1048,8 +1047,7 @@ def _cluster_section(capture: PipelineCapture, direction: str
     none_count = sum(1 for k in capture.clusters.values() if k == f"{direction}_none")
     unclassified_count = sum(1 for k in capture.clusters.values()
                              if k == f"{direction}_unclassified")
-    keyword = ({"offset": kw.candidate.offset, "length": kw.candidate.length}
-               if kw and kw.candidate else None)
+    keyword = kw.candidate.location() if kw and kw.candidate else None
     return {"keyword": keyword, "clusters": cluster_list,
             "none": none_count, "unclassified": unclassified_count}
 
@@ -1551,8 +1549,8 @@ def build_message_trace(capture: PipelineCapture, message_id: int,
     final = {
         "cluster": final_cluster,
         "cluster_size": cluster_size,
-        "keyword": ({"offset": kw.candidate.offset, "length": kw.candidate.length}
-                    if kw is not None and kw.candidate is not None else None),
+        "keyword": kw.candidate.location() if kw and kw.candidate else None,
+        **({"repair": kw.repair} if kw and kw.repair else {}),
         "label": m.label,
         "cluster_pure": cluster_pure,
     }

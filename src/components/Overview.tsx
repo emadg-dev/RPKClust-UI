@@ -274,13 +274,19 @@ export default function Overview({
               <code className="text-[13px]">{field(row)}</code>
               <span className="text-xs text-slate-300">{row?.region ?? '—'}</span>
               <div className="flex items-center justify-end gap-3 text-[13px] font-medium">
-                <div className="hidden h-1.5 flex-1 overflow-hidden rounded-full bg-edge sm:block">
-                  <div
-                    className={`h-full rounded-full ${dir === 'c2s' ? 'bg-mint' : 'bg-iris'}`}
-                    style={{ width: (row?.posterior ?? 0) * 100 + '%' }}
-                  />
-                </div>
-                {percent(row?.posterior)}
+                {!row?.repaired && (
+                  <div className="hidden h-1.5 flex-1 overflow-hidden rounded-full bg-edge sm:block">
+                    <div
+                      className={`h-full rounded-full ${dir === 'c2s' ? 'bg-mint' : 'bg-iris'}`}
+                      style={{ width: (row?.posterior ?? 0) * 100 + '%' }}
+                    />
+                  </div>
+                )}
+                {row?.repaired ? (
+                  <span className="text-xs text-mint">Recovered</span>
+                ) : (
+                  percent(row?.posterior)
+                )}
               </div>
             </div>
           );
