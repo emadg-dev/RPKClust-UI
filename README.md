@@ -160,6 +160,8 @@ Choose **Import → Datasets → Link layer** or **Benchmarks → Link layer**. 
 
 The [capture inventory and label files](data/linklayer/README.md) include source hashes, TShark verification and instructions for both EtherCAT message units. The [Persian evaluation](docs/audit-fa/11-linklayer.md) reports full-trace results and the differences between clustering and field recovery. Run `python bench_catalog.py` to reproduce the measurements without the dashboard message limit.
 
+Run `python bench_repair.py` to compare experimental keyword selection rules with the current defaults. The [Persian study](docs/audit-fa/12-keyword-repair.md) covers field recovery, clustering, regressions and evaluation on the last 30% of each eligible trace. The experiment runs separately from the dashboard.
+
 ### Ground truth v3
 
 The [keyword offset audit in Persian](docs/audit-fa/09-keyword-offsets.md) maps each reference to its header and compares the extracted values with TShark and pymavlink. It covers the network catalog and the logical bit positions in all DLI presets.
