@@ -58,7 +58,7 @@ def load_upload(spec: dict, config: Config) -> Tuple[Trace, bytes]:
             raise ValueError("Select a DLI reference field instead of a network decoder.")
         return load_dli(data, fmt, spec.get("dli", {})), data
     if fmt == "pcap":
-        return load_pcap(data, config), data
+        return load_pcap(data, config, protocol=spec.get("protocol") or ""), data
     if fmt == "csv":
         return load_csv(data, config, strict=True), data
     if fmt == "hex":

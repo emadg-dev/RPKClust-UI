@@ -158,8 +158,11 @@ function Inspect({ run, msg, close }: { run: Run; msg: MessageSummary; close: ()
           'Label status': msg.truth.reason ?? (msg.truth.disagreement ? 'Disagrees with input' : 'Valid'),
           Reconstruction: msg.truth.reconstruction,
           'Reference offset': msg.truth.offset,
-          ...(msg.truth.payload_offset != null && { 'Offset in original payload': msg.truth.payload_offset }),
-          'Reference mask': msg.truth.mask,
+          ...(msg.truth.payload_offset != null && {
+            [msg.truth.payload_basis === 'frame' ? 'Offset in captured frame' : 'Offset in original payload']:
+              msg.truth.payload_offset,
+          }),
+          'Reference mask': msg.truth.mask == null ? null : '0x' + msg.truth.mask.toString(16).padStart(2, '0'),
           Timestamp: msg.ts,
           'Keyword value offset / size':
             msg.truth.inferred_offset == null

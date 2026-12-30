@@ -13,12 +13,13 @@ from rpkclust.io.sessions import make_trace
 from rpkclust.io.loader import load_csv, load_hex_lines, load_pcap
 from rpkclust.model import Result, Trace
 from rpkclust.eval.fields import evaluated_labels, field_counts, match_field as match_field
+from rpkclust.eval.linklayer import LINK_FIELDS, ethercat_spans, link_label, validate_link_field
 from rpkclust.metrics import evaluate_clusters_against_messages
 from typing import Optional
 from rpkclust.model import Message
 from rpkclust.config import Config
 
-TRUTH_VERSION = "3"
+TRUTH_VERSION = "4"
 # Table 2 uses exclusive boundaries. Its estimates are not ground truth.
 PAPER_B = {
     "dnp3": (12, 14, 12, 12),
@@ -32,6 +33,7 @@ PAPER_B = {
 }
 
 PROTOCOL_TRUE_KEYWORDS = {
+    **LINK_FIELDS,
     "hartip": {"offset": 1, "length": 2, "region": "FOR", "name": "HART-IP type and ID"},
     "dnp3": {"offset": 12, "length": 1, "region": "FOR", "name": "Application Function Code"},
     "modbus": {"offset": 7, "length": 1, "region": "FOR", "name": "Function Code"},
@@ -204,7 +206,11 @@ def label_record(p: str, m: Message, config: Config, framing_warning: Optional[s
     rec.update(spec)
     rec["payload_start"] = m.payload_start
     reason = None
-    if p == "dhcp":
+    if p in LINK_FIELDS:
+        if m.transport == "link":
+            rec["payload_basis"] = "frame"
+        reason = validate_link_field(p, m, rec)
+    elif p == "dhcp":
         rec["offset"] = _dhcp_type(d)
         if rec["offset"] is None:
             reason = "missing_type" if d[236:240] == b"\x63\x82\x53\x63" else "invalid_cookie"
@@ -292,7 +298,9 @@ def label_record(p: str, m: Message, config: Config, framing_warning: Optional[s
         return dict(rec, valid=False, reason=reason or "short_field")
     raw = d[off : off + width]
     label = raw.hex()
-    if p in ("ntp", "ntp48"):
+    if p in LINK_FIELDS:
+        label = link_label(p, raw, rec)
+    elif p in ("ntp", "ntp48"):
         label = str(raw[0] & 7)
     elif p == "modbus" and config.modbus_label == "base":
         label = f"{rec['base']:02x}"
@@ -326,6 +334,24 @@ def _units(messages: list[Message], p: str, config: Config, info: dict) -> list[
     rejected = info["excluded"]
     for m in messages:
         d = m.data
+        if p == "ethercat" and application:
+            spans = ethercat_spans(d)
+            if not spans:
+                rejected.append((m.source_ids, "invalid_ethercat_chain"))
+                continue
+            if len(spans) > 1:
+                info["multi_unit_frames"].append(m.source_ids)
+            out.extend(
+                replace(
+                    m,
+                    data=d[a:b],
+                    payload_start=m.payload_start + a,
+                    unit=i,
+                    reconstruction="ethercat_datagram",
+                )
+                for i, (a, b) in enumerate(spans)
+            )
+            continue
         if p in ("smb", "smb2"):
             datagram = p == "smb" and m.transport == "udp"
             start = _datagram_start(d) if datagram else _smb_prefix(p, d)
@@ -613,7 +639,7 @@ def prepare_file(
     elif path.lower().endswith(".csv"):
         raw = load_csv(data, cfg, strict=True)
     elif path.lower().endswith((".pcap", ".pcapng", ".cap")):
-        raw = load_pcap(data, cfg)
+        raw = load_pcap(data, cfg, protocol=protocol)
     else:
         raw = load_hex_lines(data.decode("utf-8-sig"), cfg, literal=True)
     trace, meta = prepare(raw, data, protocol.lower(), cfg, limit)

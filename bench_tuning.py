@@ -79,9 +79,9 @@ def comparison(row: dict, previous: dict) -> dict:
 
 def main() -> None:
     """Compare two production configurations on the inputs from the independent trials."""
-    jobs = list(inputs())
-    jobs.sort(key=lambda i: (i[0] != "icsreal/modbus", "dhcp_" not in i[0], i[0].startswith("dli/")))
     previous = baselines()
+    jobs = [item for item in inputs() if (item[0], 0) in previous]
+    jobs.sort(key=lambda i: (i[0] != "icsreal/modbus", "dhcp_" not in i[0], i[0].startswith("dli/")))
     output = EVIDENCE / "runtime-tuning.csv"
     with ProcessPoolExecutor(5) as pool, output.open("w", encoding="utf-8", newline="") as file:
         writer = None

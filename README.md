@@ -51,10 +51,11 @@ The dashboard opens one Modbus sample and lets you explore messages, pairs, cand
 │   ├── cli.py                  # CLI commands
 │   └── api_runner.py           # JSON stdin/stdout API for frontend
 ├── tests/                      # Pytest test suite
-├── data/                       # Bundled datasets (4 sources)
+├── data/                       # Bundled datasets (5 collections)
 │   ├── netplier/              #   7 NetPlier benchmark PCAPs
 │   ├── icsreal/               #   7 ICS Real PCAPs
 │   ├── iti/                   #   HART-IP and two Modbus TCP test PCAPs
+│   ├── linklayer/             #   19 link-layer PCAP views and verified GT CSVs
 │   └── binaryinferno/         #   24 hex traces across three sizes
 ├── docs/
 │   ├── V2-DECISIONS.md         # Historical decisions
@@ -152,6 +153,12 @@ New analyses default to **Improved**. In Settings → Inference choose **Audit v
 Use **Benchmarks → Dataset scoring → Customize** to override scoring for a dataset in the current tab. Run 1, 5, 10 or 20 consecutive seeds and export the CSV to keep each run's settings. The [runtime tuning guide in Persian](docs/audit-fa/08-runtime-tuning.md) includes before-and-after scores, limitations and reproduction steps.
 
 The new [ITI collection](data/iti/README.md) contains a filtered HART-IP capture and two Modbus TCP test captures from [ITI / ICS-Security-Tools contributors](https://github.com/ITI/ICS-Security-Tools) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It is available in both Import and Benchmarks.
+
+### Link-layer captures and ground truth v4
+
+Choose **Import → Datasets → Link layer** or **Benchmarks → Link layer**. For uploaded captures, select the protocol under Ground truth to read the corresponding link-layer messages. The default capture path still extracts TCP and UDP payloads. Link-layer PCAPs use unknown direction and no request/response pairing. Raw hex and CSV rows must already start at the selected protocol header.
+
+The [capture inventory and label files](data/linklayer/README.md) include source hashes, TShark verification and instructions for both EtherCAT message units. The [Persian evaluation](docs/audit-fa/11-linklayer.md) reports full-trace results and the differences between clustering and field recovery. Run `python bench_catalog.py` to reproduce the measurements without the dashboard message limit.
 
 ### Ground truth v3
 

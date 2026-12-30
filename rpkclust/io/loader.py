@@ -13,6 +13,7 @@ import socket
 from typing import List, Tuple, Optional, Union, Iterator
 from rpkclust.model import Message, Trace
 from rpkclust.config import Config
+from rpkclust.io.linklayer import LINK_PROTOCOLS, link_payload
 from rpkclust.io.sessions import assign_sessions_and_directions, make_trace
 
 
@@ -330,7 +331,9 @@ def parse_pcap_packets(pcap_path: Union[str, bytes]) -> Iterator[Tuple[float, st
         yield m.ts, m.src, m.dst, m.sport, m.dport, m.data
 
 
-def load_pcap(pcap_path: Union[str, bytes], config: Optional[Config] = None) -> Trace:
+def load_pcap(
+    pcap_path: Union[str, bytes], config: Optional[Config] = None, *, protocol: str = ""
+) -> Trace:
     """Preserve physical frame numbers and record why unusable packets were skipped."""
     if isinstance(pcap_path, str) and pcap_path.endswith((".txt.input", ".hex")):
         return load_hex_lines(pcap_path, config)
@@ -342,7 +345,32 @@ def load_pcap(pcap_path: Union[str, bytes], config: Optional[Config] = None) -> 
     messages = []
     skipped = {}
     number = 0
+    protocol = protocol.lower()
+    link_layer = protocol in LINK_PROTOCOLS
     for number, (ts, link, raw) in enumerate(_frames(data), 1):
+        if link_layer:
+            try:
+                start, end = link_payload(raw, link, protocol)
+            except ValueError as exc:
+                skipped.setdefault(str(exc), []).append(number)
+                continue
+            messages.append(
+                Message(
+                    len(messages),
+                    raw[start:end],
+                    ts,
+                    src=raw[6:12].hex(":") if link == 1 else "",
+                    dst=raw[:6].hex(":") if link == 1 else "",
+                    direction="unk",
+                    direction_source="unknown",
+                    session_id=-1,
+                    transport="link",
+                    source_ids=(number,),
+                    payload_start=start,
+                    time_known=ts > 0,
+                )
+            )
+            continue
         packet = _transport(raw, link)
         if len(packet) == 1:
             skipped.setdefault(packet[0], []).append(number)
@@ -363,6 +391,6 @@ def load_pcap(pcap_path: Union[str, bytes], config: Optional[Config] = None) -> 
             )
         )
     return make_trace(
-        assign_sessions_and_directions(messages, config or Config()),
+        messages if link_layer else assign_sessions_and_directions(messages, config or Config()),
         {"frames": number, "skipped_frames": skipped},
     )

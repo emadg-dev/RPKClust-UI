@@ -162,7 +162,7 @@ def _load_trace_input(input_spec: dict, config: Config) -> tuple[Trace, dict]:
     else:
         raise ValueError("Unknown trace input.")
     if not trace.messages:
-        raise ValueError("No usable messages. Check the format, TCP/UDP payloads and protocol filter.")
+        raise ValueError("No usable messages. Check the file format, link type and selected protocol.")
     return trace, dict(meta, source_id=source_id, dataset_id=dataset_id)
 
 

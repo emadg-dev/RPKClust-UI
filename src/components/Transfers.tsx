@@ -313,7 +313,8 @@ export function ImportDialog({
           <details className="text-[13px] text-muted">
             <summary>Input formats and directions</summary>
             <p>
-              Captures use TCP or UDP payloads. Plain hex accepts an optional final non-hex label and defaults
+              Captures use TCP or UDP payloads by default. Select a link-layer protocol below to read its
+              frames with unknown direction. Plain hex accepts an optional final non-hex label and defaults
               to unknown direction. For explicit endpoints use one row per message with{' '}
               <code>time,src,dst,sport,dport,hex[,label]</code> in a text file.
             </p>

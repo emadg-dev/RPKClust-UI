@@ -33,12 +33,14 @@ def build() -> None:
         raise ValueError("NumPy wheel does not match pyodide-lock.json")
     (py / wheel.name).write_bytes(data)
 
-    files = subprocess.check_output(["git", "ls-files", "rpkclust/*.py"], text=True).splitlines()
-    files.append("rpkclust/io/dli_catalog.json")
+    files = set(subprocess.check_output(["git", "ls-files", "rpkclust/*.py"], text=True).splitlines())
+    # Include the link decoders in local builds before their first commit, without bundling other untracked code.
+    files.update({"rpkclust/io/linklayer.py", "rpkclust/eval/linklayer.py", "rpkclust/io/dli_catalog.json"})
     with ZipFile(out / "rpkclust.zip", "w", ZIP_DEFLATED) as archive:
-        for path in files:
+        for path in sorted(files):
             archive.write(path)
         archive.write("data/iti/README.md")
+        archive.write("data/linklayer/README.md")
         for source in SOURCES.values():
             for item in source["datasets"]:
                 archive.write(item["file"])

@@ -393,7 +393,8 @@ export function Settings({
               </div>
               <p className="mt-2 text-xs leading-5 text-muted">
                 Application mode reassembles DNP3, separates Modbus and BGP messages, removes SMB prefixes,
-                includes SMB datagrams and splits SMB2 commands. Reference checks affect scores only.
+                includes SMB datagrams and splits SMB2 commands. For EtherCAT it scores each datagram.
+                Frame mode scores the first EtherCAT command. Reference checks affect scores only.
               </p>
               <div className="mt-4 grid gap-3 sm:grid-cols-2">
                 {Object.keys(switches)

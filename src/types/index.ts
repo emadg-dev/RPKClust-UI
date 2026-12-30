@@ -326,6 +326,7 @@ export interface MessageSummary {
     name?: string;
     raw_hex?: string;
     payload_offset?: number;
+    payload_basis?: 'frame';
     inferred_offset: number | null;
     inferred_length: number | null;
     match: 'exact' | 'partial' | 'miss' | 'missing' | null;

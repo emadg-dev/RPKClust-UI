@@ -386,7 +386,7 @@ export function Benchmarks({
                         </td>
                         <td>
                           {row.labeled}
-                          {row.dli_field && row.reference_classes === 1 && (
+                          {row.reference_classes === 1 && (
                             <span className="block text-xs text-amber-300">Single class</span>
                           )}
                           {!!Object.keys(row.reference_warnings).length && (

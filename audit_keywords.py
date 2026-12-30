@@ -8,14 +8,15 @@ import shutil
 import subprocess
 from collections import Counter
 from pathlib import Path
+from xml.etree import ElementTree
 
-from pymavlink.dialects.v20 import ardupilotmega
 from scapy.layers.inet import IP, TCP, UDP
 from scapy.layers.l2 import Ether
 from scapy.packet import Raw
 from scapy.utils import PcapWriter, RawPcapReader
 
 from bench_ablation import EVIDENCE, inputs
+from rpkclust.catalog import SOURCES
 from rpkclust.config import Config
 from rpkclust.eval.ground_truth import prepare, prepare_file
 from rpkclust.io.dli import load_dli
@@ -35,6 +36,92 @@ FIELDS = {
 }
 PORTS = {"bgp": 179, "dhcp": 67, "dnp3": 20000, "modbus": 502, "ntp": 123, "smb": 445, "smb2": 445}
 TSHARK = shutil.which("tshark") or "C:/Program Files/Wireshark/tshark.exe"
+
+LINK_DISSECTORS = {
+    "wifi": ("wlan", "wlan.fc.type_subtype"),
+    "wpan": ("wpan", "wpan.frame_type"),
+    "ethercat": ("ecat", "ecat.cmd"),
+    "epl": ("epl", "epl.mtyp"),
+    "ethernet": ("eth", "eth.type"),
+    "vlan": ("vlan", "vlan.etype"),
+    "snap": ("llc", "llc.cisco_pid"),
+    "arp": ("arp", "arp.opcode"),
+    "stp": ("stp", "stp.type"),
+    "vtp": ("vtp", "vtp.code"),
+    "udld": ("udld", "udld.opcode"),
+    "chdlc": ("chdlc", "chdlc.protocol"),
+    "ppp": ("ppp", "ppp.protocol"),
+    "pppoe": ("pppoed", "pppoe.code"),
+    "eap": ("eap", "eap.code"),
+    **{p: (p, "ppp.code") for p in ("lcp", "cdpcp", "ipcp", "ipv6cp")},
+}
+
+
+def audit_linklayer() -> None:
+    """Verify values and absolute field positions by frame and occurrence against TShark PDML."""
+    rows = []
+    for dataset in SOURCES["linklayer"]["datasets"]:
+        p, path = dataset["protocol"], dataset["file"]
+        parent, field = LINK_DISSECTORS[p]
+        command = [TSHARK, "-n", "-r", path, "-T", "pdml", "-J", parent]
+        decoded = {}
+        with subprocess.Popen(command, stdout=subprocess.PIPE) as process:
+            for _, packet in ElementTree.iterparse(process.stdout):
+                if packet.tag != "packet":
+                    continue
+                number = int(packet.find('./proto/field[@name="num"]').get("show"))
+                for i, f in enumerate(packet.findall(f'.//field[@name="{field}"]')):
+                    # The 802.15.4 mask occupies the low byte of a little-endian 16-bit container.
+                    width = 1 if p == "wpan" else int(f.get("size"))
+                    decoded[number, i] = (int(f.get("show"), 0), int(f.get("pos")), width)
+                packet.clear()
+            if process.wait():
+                raise subprocess.CalledProcessError(process.returncode, command)
+        for unit in ("frame", "application") if p == "ethercat" else ("frame",):
+            trace, meta = prepare_file(path, p, Config(message_unit=unit), None)
+            expected = {key: v for key, v in decoded.items() if unit == "application" or key[1] == 0}
+            actual = {
+                (r["source_ids"][0], r["unit"]): (int(r["label"], 16), r["payload_offset"], r["length"])
+                for r in trace.audit["labels"]
+                if r["valid"]
+            }
+            agree = sum(actual.get(k) == v for k, v in expected.items())
+            if not (agree == len(expected) == len(actual) == len(trace.messages) > 0):
+                raise ValueError(f"{p}/{unit}: {agree} matches, {len(expected)} TShark, {len(actual)} local")
+            gt = Path(path).parent / "gt"
+            gt.mkdir(exist_ok=True)
+            suffix = "_datagrams" if unit == "application" else ""
+            save(
+                gt / f"{p}{suffix}.csv",
+                [
+                    {
+                        "index": i,
+                        "label": r["label"],
+                        "frame": r["source_ids"][0],
+                        "unit": r["unit"],
+                        "frame_offset": r["payload_offset"],
+                        "offset": r["offset"],
+                        "length": r["length"],
+                        "mask": hex(r["mask"]) if "mask" in r else "",
+                        "raw_hex": r["raw_hex"],
+                    }
+                    for i, r in enumerate(trace.audit["labels"])
+                ],
+            )
+            rows.append(
+                {
+                    "protocol": p,
+                    "unit": unit,
+                    "field": field,
+                    "frames": meta["frames"],
+                    "evaluated": meta["evaluated"],
+                    "classes": meta["reference_classes"],
+                    "value_and_span_agree": agree,
+                    "sha256": meta["sha256"],
+                }
+            )
+            print(p, unit, agree, flush=True)
+    save(EVIDENCE / "keyword-linklayer-v4.csv", rows)
 
 
 def wrapped(path: str, protocol: str) -> bytes:
@@ -60,6 +147,8 @@ def wrapped(path: str, protocol: str) -> bytes:
 def dissect(path: str, protocol: str) -> dict[int, list[str]]:
     """Read each field in capture order. Retain all occurrences in a frame."""
     if protocol == "mavlink":
+        from pymavlink.dialects.v20 import ardupilotmega
+
         parser = ardupilotmega.MAVLink(None)
         result = {}
         for i, line in enumerate(Path(path).read_text().splitlines(), 1):
@@ -286,8 +375,11 @@ def save(path: Path, rows: list[dict]) -> None:
 def main() -> None:
     """Measure all catalog entries plus DLI fixtures and alternate application framing."""
     print(subprocess.check_output([TSHARK, "-v"]).decode().splitlines()[0])
+    audit_linklayer()
     rows, layouts = [], []
     for name, data, p, spec in inputs():
+        if p in LINK_DISSECTORS:
+            continue
         if spec is not None:
             layouts.append(dli(name, data, spec))
             continue

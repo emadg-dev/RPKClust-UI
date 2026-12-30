@@ -83,7 +83,7 @@ def main() -> None:
             for r in csv.DictReader(file)
             if r["seed"] == "0" and r["case"] == "capacity+entropy"
         }
-    items = sorted(inputs(), key=lambda item: item[0] != "icsreal/modbus")
+    items = sorted((item for item in inputs() if item[0] in before), key=lambda item: item[0] != "icsreal/modbus")
     with (
         ProcessPoolExecutor(4) as pool,
         (EVIDENCE / "reference-v3.csv").open("w", encoding="utf-8", newline="") as file,

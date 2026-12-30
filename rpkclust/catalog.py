@@ -1,7 +1,7 @@
 """
 Datasets and Sources catalog for RPKClust.
 Organizes datasets from NetPlier benchmark, Real ICS Traffic, and BinaryInferno sources,
-plus industrial test captures from ITI, including HART-IP.
+plus ITI industrial test captures and link-layer PCAPs.
 """
 
 from __future__ import annotations
@@ -477,8 +477,50 @@ SOURCES = {
                 "header_len": 64,
                 "description": "SMBv2 multi-credit protocol commands."
             }
-    ]
-}
+        ],
+    },
+    "linklayer": {
+        "id": "linklayer",
+        "name": "Link layer · Wired, wireless and industrial",
+        "short_name": "Link layer",
+        "citation": "Wireshark SampleCaptures · PacketLife · Johannes Weber (CCNP SWITCH lab)",
+        "url": "https://wiki.wireshark.org/SampleCaptures",
+        "badge": "Layer 2",
+        "color": "teal",
+        "description": "Native frames and protocol-specific views. See data/linklayer for sources and filters.",
+        "datasets": [
+            {
+                "id": p,
+                "name": name,
+                "protocol": p,
+                "file": f"data/linklayer/{p}.pcap",
+                "category": "Link layer",
+                "packets": count,
+                "description": field_spec(p)["name"],
+            }
+            for p, name, count in [
+                ("wifi", "Wi-Fi · 802.11s mesh", 780),
+                ("wpan", "IEEE 802.15.4 · Zigbee traffic", 155),
+                ("epl", "Ethernet POWERLINK", 1001),
+                ("ethercat", "EtherCAT · Boot sequence", 986),
+                ("ethernet", "Ethernet II · Untagged", 23),
+                ("vlan", "802.1Q · Tagged Ethernet II", 1412),
+                ("snap", "LLC/SNAP · Cisco PID", 2290),
+                ("arp", "ARP · Tagged Ethernet", 7),
+                ("vtp", "VLAN Trunking Protocol", 5),
+                ("stp", "Spanning Tree · Configuration and TCN", 5),
+                ("udld", "Unidirectional Link Detection", 29),
+                ("chdlc", "Cisco HDLC", 38),
+                ("ppp", "Point-to-Point Protocol", 52),
+                ("lcp", "PPP · Link Control Protocol", 28),
+                ("cdpcp", "PPP · Cisco Discovery Control Protocol", 7),
+                ("eap", "EAP over 802.1X", 7),
+                ("pppoe", "PPPoE · Discovery", 4),
+                ("ipcp", "PPP · IPv4 Control Protocol", 6),
+                ("ipv6cp", "PPP · IPv6 Control Protocol", 4),
+            ]
+        ],
+    },
 }
 
 

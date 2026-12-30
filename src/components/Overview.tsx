@@ -179,7 +179,7 @@ function Quality({ run, show }: { run: Run; show: (detail: Detail) => void }) {
           'No labels available for evaluation.'
         )}
       </div>
-      {run.meta.dli?.label && run.meta.reference_classes === 1 && (
+      {run.meta.reference_classes === 1 && (
         <p className="mt-2 text-xs text-amber-300">
           Only one reference value in this sample. Scores cannot show separation of message types.
         </p>

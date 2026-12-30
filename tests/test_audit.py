@@ -85,7 +85,7 @@ def test_industrial_test_captures(name: str, expected: tuple[int, int, int], off
 
 def test_samples_and_canonical_data() -> None:
     files = [d for s in get_catalog().values() for d in s["datasets"] if d["file"].endswith(".pcap")]
-    assert len(files) == 17 and len({d["sha256"] for d in files}) == 12
+    assert len(files) == 36 and len({d["sha256"] for d in files}) == 31
     assert sum(bool(d["duplicate_of"]) for d in files) == 5
     assert next(d["packets"] for d in files if d["file"] == "data/icsreal/modbus.pcap") == 39971
     for p, off in (("smb", 4), ("smb2", 12)):

@@ -10,7 +10,7 @@ from typing import Optional, List, Dict, Tuple, Any
 @dataclass(frozen=True)
 class Message:
     id: int
-    data: bytes              # Application layer payload
+    data: bytes              # Selected protocol message
     ts: float = 0.0          # Epoch seconds
     src: str = "127.0.0.1"
     dst: str = "127.0.0.1"
@@ -25,7 +25,7 @@ class Message:
     direction_source: str = "input"
     reconstruction: str = "original"
     time_known: bool = True
-    payload_start: int = 0  # Offset of this unit in the first source transport payload.
+    payload_start: int = 0  # Offset in the transport payload, or captured frame for link-layer PCAPs.
 
 @dataclass(frozen=True)
 class Pair:
