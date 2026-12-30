@@ -17,6 +17,7 @@ from rpkclust.io.dli_presets import describe_preset, preset_catalog
 from rpkclust.model import Trace
 from rpkclust.live import emit_stage
 from rpkclust.pipeline import run_pipeline
+from rpkclust.eval.fields import evaluated_labels, message_reference
 from rpkclust.eval.ground_truth import (
     prepare_file,
     prepare,
@@ -111,6 +112,7 @@ def _message_dicts(trace, pipeline_res) -> List[dict]:
     for p in trace.pairs:
         pair_lookup[p.req_id] = p.resp_id
         pair_lookup[p.resp_id] = p.req_id
+    records = evaluated_labels(trace, pipeline_res.keywords)
     out = []
     for m in trace.messages:
         out.append(
@@ -126,7 +128,7 @@ def _message_dicts(trace, pipeline_res) -> List[dict]:
                 "source_ids": m.source_ids,
                 "unit": m.unit,
                 "direction_source": m.direction_source,
-                "truth": trace.audit["labels"][m.id] if "labels" in trace.audit else None,
+                "truth": records[m.id] if records else None,
                 "paired_id": pair_lookup.get(m.id),
             }
         )
@@ -197,9 +199,14 @@ def _cmd_pipeline_trace(data: dict, config: Config) -> dict:
     checking = time.perf_counter()
     overview = build_overview(capture, meta, config)
     overview["meta"].update(meta)
-    overview["metrics"]["per_direction"] = (
-        benchmark_result(trace, meta, res)["per_direction"] if res.boundary else {}
-    )
+    if res.boundary:
+        report = benchmark_result(trace, meta, res)
+        overview["metrics"]["per_direction"] = report["per_direction"]
+        overview["metrics"]["field_matches"] = report["field_matches"]
+        for direction, key in report["inferred_keywords"].items():
+            rows = overview["stage2"][direction]["rows"]
+            if rows:
+                rows[0].update(match=key["match"], is_true=key["match"] == "exact")
     overview["metrics"]["coverage"] = meta["coverage"]
     if data.get("workspace"):
         overview["messages"] = _message_dicts(trace, res)
@@ -234,8 +241,13 @@ def _cmd_message_trace(data: dict, config: Config) -> dict:
             save_cached_capture(key, capture)
     if capture.errors:
         raise ValueError("Analysis failed in " + next(iter(capture.errors)))
-    result = build_message_trace(capture, message_id, config, meta["true_keyword"])
-    result["message"]["truth"] = trace.audit["labels"][message_id]
+    if type(message_id) is not int or not 0 <= message_id < len(trace.messages):
+        raise ValueError("Invalid message ID")
+    msg = trace.messages[message_id]
+    kw = capture.stage2.get(msg.direction) or capture.stage2.get("both")
+    record = message_reference(trace.audit["labels"][message_id], msg, kw)
+    result = build_message_trace(capture, message_id, config, record if record["valid"] else None)
+    result["message"]["truth"] = record
     result.update(
         status="ok",
         meta=meta,

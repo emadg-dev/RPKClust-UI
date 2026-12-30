@@ -17,6 +17,8 @@ class Config:
     hex_mode: str = "unknown"  # unknown | alternate
     message_unit: str = "frame"  # frame | application
     modbus_label: str = "raw"  # raw | base
+    hartip_label: str = "outer"  # outer | command
+    reference_validation: str = "readable"  # readable | strict
     pair_mode: str = "joint"  # joint | independent
 
     # FOR candidate generation window sizes
@@ -97,6 +99,10 @@ class Config:
     max_candidates: int = 64
 
     def __post_init__(self) -> None:
+        if self.hartip_label not in ("outer", "command"):
+            raise ValueError("Invalid hartip_label")
+        if self.reference_validation not in ("readable", "strict"):
+            raise ValueError("Invalid reference_validation")
         if self.stage1_normalize is None:
             self.stage1_normalize = self.method == "paper"
         for key in ("dimension_capacity", "similarity_coverage", "unique_partitions"):

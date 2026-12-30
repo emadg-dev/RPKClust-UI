@@ -153,11 +153,17 @@ Use **Benchmarks → Dataset scoring → Customize** to override scoring for a d
 
 The new [ITI collection](data/iti/README.md) contains a filtered HART-IP capture and two Modbus TCP test captures from [ITI / ICS-Security-Tools contributors](https://github.com/ITI/ICS-Security-Tools) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It is available in both Import and Benchmarks.
 
-### Audit v2
+### Ground truth v3
 
 The [keyword offset audit in Persian](docs/audit-fa/09-keyword-offsets.md) maps each reference to its header and compares the extracted values with TShark and pymavlink. It covers the network catalog and the logical bit positions in all DLI presets.
 
-The [implementation report in Persian](docs/audit-fa/04-implementation.md) documents the measurement protocol and the remaining Figure 1 mismatch. Plain hex defaults to unknown direction. Set `hex_mode` to `alternate` for synthetic examples. Select `message_unit=application` for DNP3 transport reassembly or multi-unit Modbus frames. The dashboard exposes both choices in Settings.
+The [v3 report in Persian](docs/audit-fa/10-ground-truth-v3.md) includes the before-and-after results and reproduction steps. Under **Settings → Input, labels & detectors**, the default `frame` mode preserves the previous input selection. Choose `application` to reassemble DNP3 transport segments, split Modbus and BGP messages, normalize SMB headers and separate SMB2 commands. Set the limit high enough to include the expanded sample.
+
+Use `reference_validation=strict` to exclude flagged labels from evaluation while keeping their bytes for inference. For HART-IP, `hartip_label=command` scores the embedded command where present. The default `outer` scores message type and ID. **Field locations** compares the inferred bytes with each message's own reference. A high V-measure alone does not establish an exact field match. The CLI manifest and dashboard exports include the match counts.
+
+### Audit v2
+
+The [implementation report in Persian](docs/audit-fa/04-implementation.md) documents the measurement protocol and the remaining Figure 1 mismatch. Plain hex defaults to unknown direction. Set `hex_mode` to `alternate` for synthetic examples.
 
 ```bash
 python bench_table.py improved --repeats 2

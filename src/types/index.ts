@@ -61,6 +61,7 @@ export interface TrueKeyword {
   bits?: number[] | null;
   start_bit?: number;
   bit_length?: number;
+  bit_ranges?: [number, number][];
 }
 
 export interface PipelineMeta {
@@ -85,6 +86,9 @@ export interface PipelineMeta {
   frames?: number;
   direction_sources: string[];
   truth_version: string;
+  reference_warnings: Record<string, number>;
+  reference_classes: number;
+  reference_spans: Record<string, number>;
   real_pairs: number;
   source_id: string;
   dataset_id: string;
@@ -111,7 +115,13 @@ export interface LoadSummary {
   length_hist: Array<[number, number]>;
   capture_range: [number, number];
   dropped_by_cleaning: number;
-  cleaning_info: Record<string, number>;
+  cleaning_info: {
+    modbus_truncated: number;
+    smb_datagrams: { source_ids: number[]; payload_offset: number; raw_hex: string }[];
+    multi_unit_frames: number[][];
+    reassembled: number;
+    excluded: [number[], string][];
+  };
   n_raw: number;
   file: string | null;
 }
@@ -203,7 +213,7 @@ export interface BitsInfo {
 }
 
 export interface Stage2Row {
-  match: 'exact' | 'partial' | 'miss' | null;
+  match: 'exact' | 'partial' | 'miss' | 'mixed' | 'missing' | null;
   offset: number;
   length: number;
   region: string;
@@ -249,10 +259,20 @@ export interface ConfusionRow {
   count: number;
 }
 
+export interface FieldMatches {
+  total: number;
+  exact: number;
+  partial: number;
+  miss: number;
+  missing: number;
+  exact_ratio: number | null;
+}
+
 export interface MetricsSummary {
+  field_matches: FieldMatches;
   per_direction: Record<
     string,
-    { homogeneity: number | null; completeness: number | null; v_measure: number | null }
+    { homogeneity: number | null; completeness: number | null; v_measure: number | null; field_matches: FieldMatches }
   >;
   available: boolean;
   homogeneity: number | null;
@@ -301,6 +321,24 @@ export interface MessageSummary {
   unit: number;
   direction_source: string;
   truth: {
+    valid: boolean;
+    warning?: string | null;
+    name?: string;
+    raw_hex?: string;
+    payload_offset?: number;
+    inferred_offset: number | null;
+    inferred_length: number | null;
+    match: 'exact' | 'partial' | 'miss' | 'missing' | null;
+    bit_ranges?: [number, number][];
+    command_offset?: number | null;
+    command?: number | null;
+    commands?: string[];
+    command_offsets?: number[];
+    message_id?: number;
+    protocol_version?: number;
+    control_opcode?: number;
+    base?: number;
+    exception?: number | null;
     reason: string | null;
     input_label: string | null;
     extracted: string | null;

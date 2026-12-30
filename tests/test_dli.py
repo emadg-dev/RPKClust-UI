@@ -50,6 +50,28 @@ def test_all_dli_packet_presets() -> None:
         assert hashlib.sha256(packed).hexdigest() == sample["logical_sha256"], opts
 
 
+@pytest.mark.parametrize(
+    "preset,variant,label,ranges",
+    [
+        ("can.cc.iso11898_1", "extended-data-29b", "IdentifierA+IdentifierB", [(1, 12), (14, 32)]),
+        ("can.fd.iso11898_1", "iso-ext-64b", "IdentifierA+IdentifierB", [(1, 12), (14, 32)]),
+        ("wifi.ieee802_11.mac", "qos-data-4addr-wds-ht", "FrameType+Subtype", [(2, 4), (4, 8)]),
+    ],
+)
+def test_dli_combined_fields(
+    preset: str, variant: str, label: str, ranges: list[tuple[int, int]]
+) -> None:
+    sample = next(s for s in PACKETS if s["preset"] == preset and s["variant"] == variant)
+    options = dict(preset=preset, variant=variant, label=label)
+    trace = load_dli(base64.b64decode(sample["wire"]), "dli-bin", options)
+    assert len(trace.messages) == sample["count"]
+    for msg, row in zip(trace.messages, trace.audit["dli_records"], strict=True):
+        bits = "".join(f"{byte:08b}" for byte in msg.data)
+        assert row["bit_ranges"] == ranges
+        assert int(msg.label, 16) == int("".join(bits[a:b] for a, b in ranges), 2)
+        assert match_field(row, row["offset"], row["length"]) == "partial"
+
+
 def test_variable_layout_partial_preview_and_reference_isolation() -> None:
     preset = process_request({"cmd": "dli_preset", "definition": PRESET})["preset"]
     assert preset["variants"][0]["fields"][3]["bits"] is None

@@ -68,7 +68,13 @@ export function DliImport({
         f.name,
       ),
   );
-  const selected = field ?? custom?.labels?.[layout?.id] ?? recommended?.name ?? '';
+  const combined =
+    id.startsWith('can.') && fields.some((f) => f.name === 'IdentifierB')
+      ? 'IdentifierA+IdentifierB'
+      : id === 'wifi.ieee802_11.mac'
+        ? 'FrameType+Subtype'
+        : undefined;
+  const selected = field ?? custom?.labels?.[layout?.id] ?? combined ?? recommended?.name ?? '';
   const fixed = fields.every((f) => f.bits != null);
   const size = fields.reduce((n, f) => n + (f.bits ?? 0), 0);
 
@@ -338,6 +344,11 @@ export function DliImport({
                 }}
               >
                 <option value="">Skip ground truth</option>
+                {combined && (
+                  <option value={combined}>
+                    {combined} · {combined.startsWith('Identifier') ? '29' : '6'} bits
+                  </option>
+                )}
                 {fields.map((f) => (
                   <option key={f.name} value={f.name} disabled={f.bits === null || f.bits > 128}>
                     {f.name} · {f.bits == null ? 'variable' : f.bits + ' bits'} · {f.type}
@@ -345,6 +356,20 @@ export function DliImport({
                 ))}
               </select>
             </label>
+            {combined && selected === 'IdentifierA' && (
+              <Alert>
+                Identifier A covers only 11 bits. Select both fields for the complete 29-bit CAN ID.
+              </Alert>
+            )}
+            {combined && selected === 'FrameType' && (
+              <Alert>Frame type alone groups different Wi-Fi subtypes together.</Alert>
+            )}
+            {['builtin_udp', 'builtin_tcp'].includes(id) && selected === 'Protocol' && (
+              <Alert>
+                This preset field identifies the transport. Choose a payload field to distinguish application
+                messages.
+              </Alert>
+            )}
             <details className="text-xs leading-5 text-muted">
               <summary>
                 {fields.length} fields · {fixed ? size + ' logical bits' : 'Variable length'} ·{' '}

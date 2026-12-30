@@ -5,6 +5,7 @@ import type {
   DatasetMeta,
   DliOptions,
   DliPreset,
+  FieldMatches,
 } from './types';
 
 export interface ScoringOptions {
@@ -15,7 +16,10 @@ export interface ScoringOptions {
   bituse_weight: number;
 }
 export type Config = Record<string, number | boolean | string | number[] | string[] | null> &
-  Partial<ScoringOptions>;
+  Partial<ScoringOptions> & {
+    hartip_label?: 'outer' | 'command';
+    reference_validation?: 'readable' | 'strict';
+  };
 
 export interface Catalog {
   catalog: Record<string, SourceMeta>;
@@ -64,6 +68,10 @@ export interface Group {
   purity?: number;
 }
 export interface Summary {
+  truth_version: string;
+  field_matches: FieldMatches;
+  reference_classes: number;
+  reference_warnings: Record<string, number>;
   source: string;
   dataset: string;
   limit: number;
@@ -315,6 +323,10 @@ export function groups(run: Run): Group[] {
 export function summary(run: Run): Summary {
   const { homogeneity, completeness, v_measure } = run.metrics;
   return {
+    truth_version: run.meta.truth_version,
+    field_matches: run.metrics.field_matches,
+    reference_classes: run.meta.reference_classes,
+    reference_warnings: run.meta.reference_warnings,
     source: run.plan.source.group,
     dataset: run.plan.source.title,
     limit: run.plan.limit,
@@ -363,5 +375,18 @@ export function csv<T extends object>(name: string, rows: T[]) {
 }
 
 export function messageRow({ direction, label, hex, ...rest }: MessageSummary) {
-  return { direction: direction === 'c2s' ? 0 : direction === 's2c' ? 1 : 'unk', type: label, hex, ...rest };
+  const { offset, length, payload_offset, inferred_offset, inferred_length, match, warning } = rest.truth;
+  return {
+    direction: direction === 'c2s' ? 0 : direction === 's2c' ? 1 : 'unk',
+    type: label,
+    hex,
+    reference_offset: offset,
+    reference_length: length,
+    payload_offset,
+    inferred_offset,
+    inferred_length,
+    field_match: match,
+    reference_warning: warning,
+    ...rest,
+  };
 }

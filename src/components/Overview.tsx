@@ -115,7 +115,7 @@ function Traffic({ run }: { run: Run }) {
   );
 }
 
-function Quality({ run }: { run: Run }) {
+function Quality({ run, show }: { run: Run; show: (detail: Detail) => void }) {
   const { v_measure, homogeneity, completeness } = run.metrics;
   return (
     <>
@@ -179,10 +179,15 @@ function Quality({ run }: { run: Run }) {
           'No labels available for evaluation.'
         )}
       </div>
-      {run.meta.dli?.label && new Set(run.messages.map((m) => m.label)).size === 1 && (
+      {run.meta.dli?.label && run.meta.reference_classes === 1 && (
         <p className="mt-2 text-xs text-amber-300">
           Only one reference value in this sample. Scores cannot show separation of message types.
         </p>
+      )}
+      {!!Object.keys(run.meta.reference_warnings).length && (
+        <button className="mt-2 text-left text-xs text-amber-300 underline" onClick={() => show('metrics')}>
+          Review flagged reference labels
+        </button>
       )}
     </>
   );
@@ -242,7 +247,7 @@ export default function Overview({
         <Traffic run={run} />
       </Card>
       <Card title="Cluster quality" action={<More name="Quality details" onClick={() => show('metrics')} />}>
-        <Quality run={run} />
+        <Quality run={run} show={show} />
       </Card>
       <Card
         title="Inferred keywords"
@@ -284,6 +289,9 @@ export default function Overview({
           <Box size={14} />
           {run.candidates.pool.length} candidates
           {run.meta.true_keyword && <span>· Reference field at {field(run.meta.true_keyword)}</span>}
+          {!run.meta.true_keyword && Object.keys(run.meta.reference_spans).length > 1 && (
+            <span>· Reference varies by message</span>
+          )}
         </div>
       </Card>
       <Card title="Pipeline" action={<More name="Pipeline details" onClick={() => show('pipeline')} />}>

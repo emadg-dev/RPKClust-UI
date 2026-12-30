@@ -28,6 +28,7 @@ function Ranking({ run }: { run: Run }) {
   const first = run.stage1[dir] ?? run.stage1.both;
   const second = run.stage2[dir] ?? run.stage2.both;
   const top = winner(run, dir);
+  const counts = (run.metrics.per_direction[dir] ?? run.metrics.per_direction.both)?.field_matches;
   return (
     <>
       <div className="flex flex-wrap gap-2">
@@ -46,18 +47,34 @@ function Ranking({ run }: { run: Run }) {
       <Facts
         items={{
           'Inferred offset / size': field(top),
-          'Reference offset / size': field(run.meta.true_keyword),
-          ...(run.meta.true_keyword?.bit_length
+          'Reference offset / size': run.meta.true_keyword
+            ? field(run.meta.true_keyword)
+            : Object.keys(run.meta.reference_spans).length
+              ? 'Varies by message'
+              : null,
+          ...(run.meta.true_keyword?.bit_ranges
             ? {
-                'Bit offset / width': [
-                  run.meta.true_keyword.start_bit,
-                  run.meta.true_keyword.bit_length,
-                ].join(' / '),
+                'Reference bit ranges': run.meta.true_keyword.bit_ranges
+                  .map(([a, b]) => `${a}–${b - 1}`)
+                  .join(', '),
               }
-            : {}),
+            : run.meta.true_keyword?.bit_length
+              ? {
+                  'Bit offset / width': [
+                    run.meta.true_keyword.start_bit,
+                    run.meta.true_keyword.bit_length,
+                  ].join(' / '),
+                }
+              : {}),
           'Reference in pool':
             run.candidates.true_in_pool == null ? '—' : run.candidates.true_in_pool ? 'Yes' : 'No',
           'Reference match': top?.match,
+          ...(counts?.total
+            ? {
+                'Exact field matches': `${counts.exact} / ${counts.total}`,
+                'Partial / missed / absent': `${counts.partial} / ${counts.miss} / ${counts.missing}`,
+              }
+            : {}),
           'Exclusion reason': run.candidates.missing_reason,
           'Removed by limit': run.candidates.dropped.candidate_limit,
           'FOR / NFOR before limit': `${run.candidates.for_count} / ${run.candidates.nfor_count}`,
@@ -257,11 +274,33 @@ export function Details({
               Shortfall: meta.shortfall,
               'Captured frames': meta.frames,
               'Truth version': meta.truth_version,
+              'Message unit': String(plan.config.message_unit),
+              'Multi-unit frames': load.cleaning_info.multi_unit_frames.length,
+              'Reassembled messages': load.cleaning_info.reassembled,
               'File SHA-256': meta.sha256,
               'Selected IDs SHA-256': meta.id_hash,
               'Labeled messages': labeled(run),
             }}
           />
+          {!!load.cleaning_info.smb_datagrams.length && (
+            <details>
+              <summary>SMB datagrams · {load.cleaning_info.smb_datagrams.length} detected</summary>
+              <p className="mb-3 text-xs text-muted">
+                {plan.config.message_unit === 'frame'
+                  ? 'Frame mode keeps session traffic. Select Application message to include datagrams with normalized headers.'
+                  : 'Application mode removes the outer header before applying the message limit.'}
+              </p>
+              <Grid headers={['Source frame', 'Payload offset', 'Command']}>
+                {load.cleaning_info.smb_datagrams.map((d) => (
+                  <tr key={d.source_ids.join('-')}>
+                    <td>{d.source_ids.join(', ')}</td>
+                    <td>{d.payload_offset}</td>
+                    <td>0x{d.raw_hex}</td>
+                  </tr>
+                ))}
+              </Grid>
+            </details>
+          )}
           {meta.dli && (
             <details>
               <summary>DLI packet layout</summary>
@@ -358,7 +397,13 @@ export function Details({
                 : meta.protocol === 'custom'
                   ? 'Input labels'
                   : meta.protocol.toUpperCase() + ' extraction rules',
-              'Reference field': meta.true_keyword?.name,
+              'Reference field':
+                meta.true_keyword?.name ?? run.messages.find((m) => m.truth.valid)?.truth.name,
+              'Distinct label values': meta.reference_classes,
+              'Reference checks':
+                plan.config.reference_validation === 'strict'
+                  ? 'Exclude flagged labels'
+                  : 'Keep flagged labels',
               'Label coverage': percent(meta.coverage),
               'Labeled / analyzed': `${labeled(run)} / ${meta.n_messages}`,
               Homogeneity: percent(metrics.homogeneity),
@@ -366,6 +411,38 @@ export function Details({
               'V-measure': percent(metrics.v_measure),
             }}
           />
+          {metrics.field_matches.total > 0 && (
+            <details>
+              <summary>
+                Field locations · {metrics.field_matches.exact} / {metrics.field_matches.total} exact
+              </summary>
+              <Facts
+                items={{
+                  Exact: percent(metrics.field_matches.exact_ratio),
+                  'Partial overlap': metrics.field_matches.partial,
+                  'Wrong location': metrics.field_matches.miss,
+                  'No predicted field': metrics.field_matches.missing,
+                  'Offset / bytes × messages': Object.entries(meta.reference_spans)
+                    .map(([k, n]) => `${k} × ${n}`)
+                    .join(', '),
+                }}
+              />
+              <p className="text-xs leading-5 text-muted">
+                Each message uses its own reference offset. TLV matches use the value location. A byte
+                containing selected bits counts as a partial match.
+              </p>
+            </details>
+          )}
+          {!!Object.keys(meta.reference_warnings).length && (
+            <details open>
+              <summary>Reference warnings</summary>
+              <Facts
+                items={Object.fromEntries(
+                  Object.entries(meta.reference_warnings).map(([k, n]) => [k.replaceAll('_', ' '), n]),
+                )}
+              />
+            </details>
+          )}
           <p className="leading-6 text-muted">
             Scores use only labeled messages. Each class combines direction and label. Homogeneity measures
             whether a cluster contains one class. Completeness measures whether a class stays in one cluster.

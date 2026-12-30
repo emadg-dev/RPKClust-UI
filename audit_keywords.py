@@ -81,8 +81,8 @@ def dissect(path: str, protocol: str) -> dict[int, list[str]]:
 
 
 def compare_value(protocol: str, msg: Message, record: dict, fields: list[str], counts: Counter) -> None:
-    """Compare the first item, or the corresponding application unit for Modbus."""
-    index = msg.unit if protocol == "modbus" else 0
+    """Compare the matching application unit, or the first field for frame-based scoring."""
+    index = msg.unit if protocol in ("modbus", "smb2", "bgp") else 0
     values = fields[0].split(",") if fields[0] else []
     counts["multiple"] += len(values) > 1 and index == 0
     if index >= len(values):
@@ -218,6 +218,7 @@ def network(name: str, path: str, p: str, unit: str, decoded: dict) -> dict:
         messages=len(ledger),
         valid=valid,
         classes=len({m.label for m in trace.messages if m.label}),
+        warnings=" ".join(f"{k}={v}" for k, v in sorted(meta["reference_warnings"].items())),
         spans=" ".join(f"{k}={v}" for k, v in sorted(spans.items())),
         span_or_value_diff=counts["span_or_value_diff"],
         rejected=" ".join(f"{k}={v}" for k, v in sorted(reasons.items())),
@@ -291,13 +292,13 @@ def main() -> None:
             layouts.append(dli(name, data, spec))
             continue
         decoded = dissect(data, p)
-        units = ["frame", "application"] if p in ("modbus", "dnp3") else ["frame"]
+        units = ["frame", "application"] if p in ("modbus", "dnp3", "smb", "smb2", "bgp") else ["frame"]
         for unit in units:
             row = network(name, data, p, unit, decoded)
             rows.append(row)
             print(name, unit, row["valid"], row["agree"], row["differ"], row["gt_only"], flush=True)
-    save(EVIDENCE / "keyword-network.csv", rows)
-    save(EVIDENCE / "keyword-dli.csv", layouts)
+    save(EVIDENCE / "keyword-network-v3.csv", rows)
+    save(EVIDENCE / "keyword-dli-v3.csv", layouts)
 
 
 if __name__ == "__main__":

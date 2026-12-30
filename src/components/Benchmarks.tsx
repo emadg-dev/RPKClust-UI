@@ -118,6 +118,10 @@ export function Benchmarks({
         dataset_scoring: batch.jobs[i].scoped ?? false,
         messages: row?.messages,
         labeled: row?.labeled,
+        truth_version: row?.truth_version,
+        reference_classes: row?.reference_classes,
+        reference_warnings: row?.reference_warnings,
+        field_matches: row?.field_matches,
         clusters: row?.clusters,
         boundary: row?.boundary,
         sha256: row?.sha256,
@@ -380,7 +384,15 @@ export function Benchmarks({
                             <span className="block text-xs text-amber-300">{row.shortfall} short</span>
                           )}
                         </td>
-                        <td>{row.labeled}</td>
+                        <td>
+                          {row.labeled}
+                          {row.dli_field && row.reference_classes === 1 && (
+                            <span className="block text-xs text-amber-300">Single class</span>
+                          )}
+                          {!!Object.keys(row.reference_warnings).length && (
+                            <span className="block text-xs text-amber-300">Flagged labels</span>
+                          )}
+                        </td>
                         <td>{row.clusters}</td>
                         <td>{percent(row.homogeneity)}</td>
                         <td>{percent(row.completeness)}</td>

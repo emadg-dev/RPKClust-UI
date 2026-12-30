@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, ChevronRight, Copy, Download, Search } from 'lucide-react';
 import type { MessageSummary, MessageTraceResponse } from '../types';
-import { api, csv, errorText, field, groups, percent, requestFor, winner, type Run } from '../workspace';
+import { api, csv, errorText, field, groups, percent, requestFor, type Run } from '../workspace';
 import { Alert, button, Card, Dialog, Direction, Facts, Grid, link, Pages } from './ui';
 
 function Payload({ msg, run, focus }: { msg: MessageSummary; run: Run; focus?: (offset: number) => void }) {
@@ -38,10 +38,15 @@ function Payload({ msg, run, focus }: { msg: MessageSummary; run: Run; focus?: (
             : offset < run.boundary.B
               ? 'bg-sky-400/15 text-sky-200'
               : 'bg-raised text-muted';
-          const title = `Offset ${offset} · ${run.tagging.by_byte[offset]?.join(', ') || 'No tags'}`;
+          const ref =
+            msg.truth.valid &&
+            msg.truth.offset != null &&
+            offset >= msg.truth.offset &&
+            offset < msg.truth.offset + (msg.truth.length ?? 0);
+          const title = `Offset ${offset}${ref ? ' · Reference' : ''} · ${run.tagging.by_byte[offset]?.join(', ') || 'No tags'}`;
           return focus ? (
             <button
-              className={`rounded px-1.5 py-1 hover:ring-1 hover:ring-mint ${style}`}
+              className={`rounded px-1.5 py-1 hover:ring-1 hover:ring-mint ${style} ${ref ? 'ring-1 ring-amber-300' : ''}`}
               title={title}
               key={offset}
               onClick={() => focus(offset)}
@@ -93,6 +98,9 @@ function Inspect({ run, msg, close }: { run: Run; msg: MessageSummary; close: ()
         <span className="text-sky-200">Fixed offset</span>
         <span className="text-muted">Non-fixed offset</span>
         <span className="text-mint">Inferred keyword</span>
+        {msg.truth.valid && msg.truth.offset != null && (
+          <span className="text-amber-300">Reference bytes</span>
+        )}
       </div>
       <Payload msg={msg} run={run} focus={setOffset} />
       <div className="rounded-lg border border-edge p-3 text-[13px]">
@@ -102,13 +110,40 @@ function Inspect({ run, msg, close }: { run: Run; msg: MessageSummary; close: ()
       <Facts
         items={{
           'Ground truth': msg.label,
+          ...(msg.truth.name && { 'Reference field': msg.truth.name }),
+          ...(msg.truth.warning && { 'Reference warning': msg.truth.warning.replaceAll('_', ' ') }),
+          ...(msg.truth.raw_hex && { 'Reference bytes': msg.truth.raw_hex }),
+          ...(msg.truth.match && { 'Field match': msg.truth.match }),
+          ...(msg.truth.protocol_version && { 'Protocol version': msg.truth.protocol_version }),
+          ...(msg.truth.message_id != null && { 'Message ID': msg.truth.message_id }),
+          ...(msg.truth.command != null && {
+            'HART command / offset': `${msg.truth.command} / ${msg.truth.command_offset}`,
+          }),
+          ...(msg.truth.commands?.length && {
+            'SMB2 commands': msg.truth.commands
+              .map((v, i) => `${v} @ ${msg.truth.command_offsets?.[i]}`)
+              .join(', '),
+          }),
+          ...(msg.truth.control_opcode != null && { 'NTP control opcode': msg.truth.control_opcode }),
+          ...(msg.truth.base != null && {
+            'Base function': msg.truth.base,
+            'Exception code': msg.truth.exception,
+          }),
           ...(run.meta.dli
             ? {
                 'DLI field': run.meta.dli.label || 'No field selected',
-                'Reference start / width (bits)':
-                  msg.truth.start_bit == null
-                    ? null
-                    : [msg.truth.start_bit, msg.truth.bit_length].join(' / '),
+                ...(msg.truth.bit_ranges
+                  ? {
+                      'Reference bit ranges': msg.truth.bit_ranges
+                        .map(([a, b]) => `${a}–${b - 1}`)
+                        .join(', '),
+                    }
+                  : {
+                      'Reference start / width (bits)':
+                        msg.truth.start_bit == null
+                          ? null
+                          : [msg.truth.start_bit, msg.truth.bit_length].join(' / '),
+                    }),
                 'Wire start / size (bits)': [msg.truth.wire_start_bit, msg.truth.wire_bits].join(' / '),
                 'Logical bits': msg.truth.logical_bits,
                 'Right padding (bits)': msg.truth.padding_bits,
@@ -123,9 +158,13 @@ function Inspect({ run, msg, close }: { run: Run; msg: MessageSummary; close: ()
           'Label status': msg.truth.reason ?? (msg.truth.disagreement ? 'Disagrees with input' : 'Valid'),
           Reconstruction: msg.truth.reconstruction,
           'Reference offset': msg.truth.offset,
+          ...(msg.truth.payload_offset != null && { 'Offset in original payload': msg.truth.payload_offset }),
           'Reference mask': msg.truth.mask,
           Timestamp: msg.ts,
-          'Keyword offset / size': field(winner(run, msg.direction)),
+          'Keyword value offset / size':
+            msg.truth.inferred_offset == null
+              ? null
+              : `${msg.truth.inferred_offset} / ${msg.truth.inferred_length} B`,
           'Paired message': peer ? '#' + peer.id : 'Unpaired',
         }}
       />

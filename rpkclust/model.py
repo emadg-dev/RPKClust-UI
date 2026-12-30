@@ -25,6 +25,7 @@ class Message:
     direction_source: str = "input"
     reconstruction: str = "original"
     time_known: bool = True
+    payload_start: int = 0  # Offset of this unit in the first source transport payload.
 
 @dataclass(frozen=True)
 class Pair:

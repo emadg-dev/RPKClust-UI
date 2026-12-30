@@ -3,18 +3,20 @@
 Filtered from the BinaryInferno project datasets:
 * https://github.com/binaryinferno/binaryinferno/tree/main/dataset/top-level
 
-## Protocols (9 total, 8 shared with NetPlier/ICsReal + 1 new)
+## Protocols (8 total, 6 shared with NetPlier/ICS Real plus BGP and MAVLink)
+
+Offsets are zero-based byte positions in the supplied hex records. These SMB records start at the signature. A four-byte session prefix in other captures moves the command to byte 8 for SMB and byte 16 for SMB2. See the [reference audit](../../docs/audit-fa/10-ground-truth-v3.md) for variable headers and warnings.
 
 | Protocol | Category | Keyword | Offset | Length |
 |---|---|---|---|---|
 | BGP | Routing | Message Type | 18 | 1B |
-| DHCP | Network Infrastructure | Message Type (Option 53) | 242 | 1B |
+| DHCP | Network Infrastructure | Message Type (Option 53) | Variable, commonly 242 | 1B |
 | DNP3 | Electric Utility SCADA | Application Function Code | 12 | 1B |
 | MAVLink | UAV / Robotics | Message ID (v1) | 5 | 1B |
 | Modbus | SCADA / Industrial | Function Code | 7 | 1B |
-| NTP | Time Synchronization | Mode (bits 5-7) | 0 | 1B (bits 5-7) |
-| SMB | Storage / File Sharing | SMB Command | 8 | 1B |
-| SMB2 | Storage / File Sharing | SMB2 Command | 16 | 2B |
+| NTP | Time Synchronization | Mode | 0 | 3 low bits (mask 0x07) |
+| SMB | Storage / File Sharing | SMB Command | 4 | 1B |
+| SMB2 | Storage / File Sharing | SMB2 Command | 12 | 2B |
 
 ## Message Counts
 

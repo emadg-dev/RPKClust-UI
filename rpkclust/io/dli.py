@@ -200,31 +200,40 @@ def _packet(logical: str, layout: dict, label: str, start: int, pos: int) -> tup
     fields = layout["fields"]
     variable = len(logical) - sum(f["bits"] or 0 for f in fields)
     cursor = 0
+    selected = layout.get("combined_reference", [label])
+    ranges = []
     for field in fields:
         width = field["bits"] or variable
         if field.get("delimiter") and logical[cursor : cursor + width] != field["delimiter"]:
             raise ValueError(f"Delimiter {field['name']} does not match the selected DLI preset.")
-        if field["name"] == label:
-            if width > 128:
-                raise ValueError("Select a reference field of at most 128 bits.")
-            value = format(int(logical[cursor : cursor + width], 2), f"0{(width + 3) // 4}x")
-            offset = cursor // 8
-            length = (cursor % 8 + width + 7) // 8
-            record.update(
-                name=label,
-                label=value,
-                extracted=value,
-                offset=offset,
-                length=length,
-                raw_hex=packet[offset : offset + length].hex(),
-                start_bit=cursor,
-                bit_length=width,
-                basis="logical_packet",
-                version="DLI-1",
-            )
-            if cursor % 8 or width % 8:
-                record["bits"] = [cursor % 8, cursor % 8 + width - 1]
+        if field["name"] in selected:
+            ranges.append((cursor, cursor + width))
         cursor += width
+    if label:
+        width = sum(b - a for a, b in ranges)
+        if not 1 <= width <= 128 or len(ranges) != len(selected):
+            raise ValueError("Select a reference field of 1 to 128 bits.")
+        value_bits = "".join(logical[a:b] for a, b in ranges)
+        value = format(int(value_bits, 2), f"0{(width + 3) // 4}x")
+        first, end = ranges[0][0], ranges[-1][1]
+        offset = first // 8
+        length = (end + 7) // 8 - offset
+        record.update(
+            name=label,
+            label=value,
+            extracted=value,
+            offset=offset,
+            length=length,
+            raw_hex=packet[offset : offset + length].hex(),
+            start_bit=first,
+            bit_length=width,
+            basis="logical_packet",
+            version="DLI-1",
+        )
+        if len(ranges) > 1:
+            record["bit_ranges"] = ranges
+        if first % 8 or width % 8 or end - first != width:
+            record["bits"] = [first % 8, end - offset * 8 - 1]
     return packet, record
 
 
@@ -256,8 +265,21 @@ def load_dli(data: bytes, fmt: str, options: dict) -> Trace:
         if not layout:
             raise ValueError("Choose a valid DLI variant.")
         label = options.get("label", "")
-        if not isinstance(label, str) or (label and label not in [f["name"] for f in layout["fields"]]):
+        names = [f["name"] for f in layout["fields"]]
+        if not isinstance(label, str):
             raise ValueError("Unknown DLI reference field.")
+        if label and label not in names:
+            if (
+                isinstance(preset, str)
+                and preset.startswith("can.")
+                and label == "IdentifierA+IdentifierB"
+                and "IdentifierB" in names
+            ):
+                layout = dict(layout, combined_reference=["IdentifierA", "IdentifierB"])
+            elif preset == "wifi.ieee802_11.mac" and label == "FrameType+Subtype":
+                layout = dict(layout, combined_reference=["FrameType", "Subtype"])
+            else:
+                raise ValueError("Unknown DLI reference field.")
         bits, lengths, count, padding = _read(data, fmt)
         provided = options.get("lengths", [])
         if provided:

@@ -31,10 +31,10 @@ import numpy as np
 
 from rpkclust.config import Config
 from rpkclust.model import (
-    Candidate, KeywordResult, Message, Pair,
+    Candidate, Message, Pair,
     PipelineCapture, Trace,
 )
-from rpkclust.eval.ground_truth import match_field
+from rpkclust.eval.fields import candidate_span, keyword_ranges as keyword_ranges, match_field, nfor_covered_range
 from rpkclust.detectors.base import Context, Detector
 from rpkclust.detectors.registry import BOUNDARY_RULES, EXTRA_RULES
 from rpkclust.detectors.checksum import (
@@ -1254,54 +1254,6 @@ def build_overview(capture: PipelineCapture, meta: Dict[str, Any],
 # build_message_trace (spec 4.2)
 # ---------------------------------------------------------------------------
 
-def _nfor_covered_range(c: Candidate, m: Message) -> Optional[Tuple[int, int]]:
-    """Mirror of Candidate.extract's NFOR search; returns the absolute byte
-    range [start, end) covered in this message (T-V), or None."""
-    if c.occurrences is not None:
-        return c.occurrences.get(m.id)
-    if c.region != "NFOR":
-        return None
-    if c.tlv_type is None:
-        end = c.offset + c.length
-        if len(m.data) >= end:
-            return (c.offset, end)
-        return None
-    t_len, l_len = c.t_len, c.l_len
-    off = 0
-    while off + t_len + l_len <= len(m.data):
-        tag = m.data[off:off + t_len]
-        if tag == c.tlv_type:
-            val_len = int.from_bytes(
-                m.data[off + t_len:off + t_len + l_len], byteorder=c.endian)
-            val_start = off + t_len + l_len
-            val_end = val_start + val_len
-            if val_end <= len(m.data):
-                return (off, val_end)
-        off += 1
-    return None
-
-
-def keyword_ranges(message: Message, keyword: Optional[KeywordResult]) -> List[Tuple[int, int]]:
-    """Return half-open ranges for the inferred bytes, excluding the TLV length."""
-    if not keyword or not keyword.ranking:
-        return []
-    c = keyword.candidate
-    if c.region == "FOR":
-        end = c.offset + c.length
-        return [(c.offset, end)] if end <= len(message.data) else []
-    bounds = _nfor_covered_range(c, message)
-    if bounds is None:
-        return []
-    if c.tlv_type is None:
-        return [bounds]
-    start, end = bounds
-    type_end = start + c.t_len
-    ranges = [(start, type_end)]
-    if end > type_end + c.l_len:
-        ranges.append((type_end + c.l_len, end))
-    return ranges
-
-
 def _cluster_pr_for(c: Candidate, clusters: Dict[Optional[bytes], List[int]],
                     m: Message, capture: PipelineCapture, config: Config,
                     direction: str, boundary_b: int) -> Tuple[Optional[float], str]:
@@ -1373,7 +1325,7 @@ def build_message_trace(capture: PipelineCapture, message_id: int,
             for off in range(c.offset, min(c.offset + c.length, show_len)):
                 candidate_ids_by_byte[off].append(cid)
         else:
-            rng = _nfor_covered_range(c, m)
+            rng = nfor_covered_range(c, m)
             if rng is not None:
                 for off in range(max(rng[0], 0), min(rng[1], show_len)):
                     candidate_ids_by_byte[off].append(cid)
@@ -1566,6 +1518,7 @@ def build_message_trace(capture: PipelineCapture, message_id: int,
                     "p_k": bits.get("p_k", []),
                 }
 
+        span = candidate_span(c, m)
         path.append({
             "candidate_id": cid,
             "offset": c.offset,
@@ -1584,7 +1537,7 @@ def build_message_trace(capture: PipelineCapture, message_id: int,
             "stage1": stage1,
             "stage2": stage2,
             "is_winner": bool(winner_cand is not None and winner_cand.key() == c.key()),
-            "is_true": _true_keyword_match(true_kw, c.offset, c.length),
+            "is_true": bool(span and _true_keyword_match(true_kw, *span)),
         })
 
     # Final panel

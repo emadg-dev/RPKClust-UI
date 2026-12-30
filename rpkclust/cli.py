@@ -12,6 +12,7 @@ import json
 import csv
 from rpkclust.config import Config
 from rpkclust.eval.ground_truth import PROTOCOL_TRUE_KEYWORDS, prepare_file, run_benchmark_on_pcap
+from rpkclust.eval.fields import evaluated_labels, field_counts
 from rpkclust.pipeline import run_pipeline
 from rpkclust.metrics import evaluate_clusters_against_messages
 
@@ -55,21 +56,25 @@ def main() -> None:
     if args.command == "bench":
         with open(args.out_csv, "w", encoding="utf-8", newline="") as stream:
             columns = ["file","protocol","requested","available","consumed","evaluated","shortfall",
-                       "sha256","id_hash","boundary_B","homogeneity","completeness","v_measure","timing_sec"]
+                       "sha256","id_hash","boundary_B","homogeneity","completeness","v_measure","timing_sec",
+                       "truth_version","reference_validation","message_unit","modbus_label","hartip_label",
+                       "field_matches","reference_warnings"]
             writer = csv.DictWriter(stream, fieldnames=columns, extrasaction="ignore")
             writer.writeheader()
             seen = set()
             for f in sorted(Path(args.dataset_dir).iterdir()):
                 if f.suffix.lower() not in (".pcap",".pcapng",".cap",".csv",".hex",".input",".txt"):
                     continue
-                proto = args.protocol or f.name.split(".")[0].split("_")[0].lower()
+                stem = f.name.split(".")[0].lower().replace("hart_ip", "hartip")
+                proto = args.protocol or stem.split("_")[0]
                 if proto not in PROTOCOL_TRUE_KEYWORDS:
                     proto = ""
                 for size in args.sizes:
                     row = run_benchmark_on_pcap(str(f), proto, config=cfg, max_messages=size)
                     key = (row["sha256"], size)
                     if key not in seen:
-                        writer.writerow(row)
+                        writer.writerow({**row, **row["settings"], "field_matches": json.dumps(row["field_matches"]),
+                                         "reference_warnings": json.dumps(row["reference_warnings"])})
                         seen.add(key)
         return
     dli = None
@@ -101,7 +106,9 @@ def main() -> None:
                 print(f"[+] Keyword [{d_name}]: {c.region} offset={c.offset}, len={c.length}{type_info} | Posterior P(K=1)={kw.posterior:.4f}")
                 print(f"    p_f={kw.p_f:.4f}, p_bit={kw.p_bit:.4f}, p_offset={kw.p_offset:.4f}")
 
+        records = evaluated_labels(trace, result.keywords)
         Path(args.out, "manifest.json").write_text(json.dumps({**meta, **trace.audit,
+            "labels": records, "field_matches": field_counts(records),
             "timing":result.diagnostics["timing"]}, indent=2), encoding="utf-8")
         num_clusters = len(set(result.clusters.values()))
         print(f"[+] Clustered into {num_clusters} message clusters.")

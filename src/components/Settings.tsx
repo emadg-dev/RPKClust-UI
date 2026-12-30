@@ -57,8 +57,13 @@ const modes: Record<string, [string, Record<string, string>]> = {
   ],
   method: ['Inference', { improved: 'Improved', paper: 'Audit v2', legacy: 'Historical rules' }],
   hex_mode: ['Plain hex', { unknown: 'Unknown direction', alternate: 'Synthetic pairs' }],
-  message_unit: ['DNP3 / Modbus unit', { frame: 'Frame', application: 'Application message' }],
+  message_unit: ['Message unit', { frame: 'Frame', application: 'Application message' }],
   modbus_label: ['Modbus labels', { raw: 'Raw function', base: 'Base function' }],
+  hartip_label: ['HART-IP labels', { outer: 'Message type + ID', command: 'Embedded command' }],
+  reference_validation: [
+    'Reference checks',
+    { readable: 'Keep flagged labels', strict: 'Exclude flagged labels' },
+  ],
   pair_mode: ['Key ranking', { joint: 'Joint', independent: 'Independent' }],
   struct_mode: ['Similarity / structure', { length: 'Position / length', alignment: 'Alignment control' }],
 };
@@ -374,11 +379,22 @@ export function Settings({
             <details className="border-t border-edge">
               <summary>Input, labels &amp; detectors</summary>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                {['direction_mode', 'hex_mode', 'message_unit', 'modbus_label'].map(choice)}
+                {[
+                  'direction_mode',
+                  'hex_mode',
+                  'message_unit',
+                  'modbus_label',
+                  'hartip_label',
+                  'reference_validation',
+                ].map(choice)}
                 {['sparse_ratio', 'session_gap_s', 'tlv_min_coverage', 'tlv_min_presence', 'pos_nfor'].map(
                   numeric,
                 )}
               </div>
+              <p className="mt-2 text-xs leading-5 text-muted">
+                Application mode reassembles DNP3, separates Modbus and BGP messages, removes SMB prefixes,
+                includes SMB datagrams and splits SMB2 commands. Reference checks affect scores only.
+              </p>
               <div className="mt-4 grid gap-3 sm:grid-cols-2">
                 {Object.keys(switches)
                   .filter((k) => k !== 'stage1_normalize')
