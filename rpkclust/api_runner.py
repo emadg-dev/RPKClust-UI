@@ -86,7 +86,7 @@ def _format_pipeline_output(
                         "p_r": r.get("p_r", 0.5),
                         "p_s": r.get("p_s", 0.5),
                         "p_d": r.get("p_d", 0.5),
-                        "p_bit": r["p_bit"],
+                        "p_bit": r["p_bit"], "effective_bit": r["effective_bit"],
                         "p_offset": r["p_offset"],
                         "q_k": r.get("bit_details", {}).get("q_k", []),
                         "p_k": r.get("bit_details", {}).get("p_k", []),
@@ -261,13 +261,18 @@ def process_request(data: dict) -> dict:
 def _process_request(data: dict) -> dict:
     cmd = data.get("cmd", "run")
     options = data.get("config", {})
+    if not isinstance(options, dict):
+        raise ValueError("Expected a settings object")
     if data.get("workspace"):
         # JS serializes integral floats as ints. Keep the same fingerprint as
         # the Python defaults for semantically identical configurations.
         defaults = Config().to_dict()
         options = {
             k: v for k, v in options.items()
-            if k in defaults and (k == "stage1_normalize" or v != defaults[k])
+            if k in defaults and (
+                k == "stage1_normalize" or v != defaults[k]
+                or isinstance(v, bool) != isinstance(defaults[k], bool)
+            )
         }
     config = Config.from_dict(options)
 

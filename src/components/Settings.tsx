@@ -1,11 +1,45 @@
 import { useState } from 'react';
 import { RotateCcw, Upload } from 'lucide-react';
-import { type Config, errorText } from '../workspace';
+import { type Config, type ScoringOptions, errorText } from '../workspace';
 import { Alert, button, Dialog, label, link, primary } from './ui';
+
+const previous: ScoringOptions = {
+  dimension_capacity: false,
+  min_cluster_entropy: 0,
+  similarity_coverage: false,
+  unique_partitions: false,
+  bituse_weight: 1,
+};
+
+const tuning: Record<string, [string, number, number, number, string]> = {
+  min_cluster_entropy: [
+    'Minimum cluster entropy',
+    0,
+    1,
+    0.01,
+    '0–1 · Penalize imbalanced splits below this value. Set 0 to skip.',
+  ],
+  bituse_weight: ['Bit-use weight', 0.5, 1, 0.05, '0.5–1 · Full weight is 1. Bit-use is always active.'],
+};
+const adjustments: Record<string, [string, string]> = {
+  dimension_capacity: [
+    'Account for field width',
+    'Check distinct values against the number a field can hold.',
+  ],
+  similarity_coverage: [
+    'Account for missing similarity',
+    'Give unmeasured groups neutral weight when other groups have evidence.',
+  ],
+  unique_partitions: [
+    'Diversify the shortlist',
+    'Keep the first field for each equivalent grouping. This can change the winning offset.',
+  ],
+};
 
 const limits: Record<string, [string, number, number, number]> = {
   stage1_top_k: ['Stage 1 top K', 1, 256, 1],
   max_candidates: ['Candidate limit', 1, 256, 1],
+  sim_sample_pairs: ['Similarity pair limit', 1, 500000, 1],
   sim_sample_size: ['Similarity sample size', 1, 1000, 1],
   pair_min_ratio: ['Minimum pair ratio', 0, 1, 0.01],
   sparse_ratio: ['Sparse ratio', 0, 1, 0.001],
@@ -17,6 +51,10 @@ const limits: Record<string, [string, number, number, number]> = {
 };
 
 const modes: Record<string, [string, Record<string, string>]> = {
+  direction_mode: [
+    'Direction mode',
+    { port: 'Lower port', first_packet: 'First sender', none: 'Alternating' },
+  ],
   method: ['Inference', { improved: 'Improved', paper: 'Audit v2', legacy: 'Historical rules' }],
   hex_mode: ['Plain hex', { unknown: 'Unknown direction', alternate: 'Synthetic pairs' }],
   message_unit: ['DNP3 / Modbus unit', { frame: 'Frame', application: 'Application message' }],
@@ -77,7 +115,7 @@ function validate(data: Config, defaults: Config): Config {
         fail();
     } else if (typeof v !== typeof original) fail();
     if (typeof v === 'number') {
-      const bound = limits[k];
+      const bound = limits[k] ?? tuning[k];
       if (
         !Number.isFinite(v) ||
         (bound && (v < bound[1] || v > bound[2] || (bound[3] === 1 && !Number.isInteger(v))))
@@ -94,6 +132,7 @@ function validate(data: Config, defaults: Config): Config {
     next[k] = v;
     if (k.endsWith('_endian') && !['little', 'big'].includes(String(v))) fail();
   }
+  if (next.method !== 'improved') Object.assign(next, previous);
   return next;
 }
 
@@ -102,7 +141,9 @@ export function Settings({
   defaults,
   close,
   save,
+  target,
 }: {
+  target?: string;
   config: Config;
   defaults: Config;
   close: () => void;
@@ -116,6 +157,9 @@ export function Settings({
     const next = { ...values, [key]: value };
     if (key === 'method') {
       next.stage1_normalize = value === 'paper';
+      for (const k of Object.keys(previous)) {
+        next[k] = value === 'improved' ? defaults[k] : previous[k as keyof ScoringOptions];
+      }
     }
     setValues(next);
   }
@@ -127,7 +171,17 @@ export function Settings({
   function apply(done: boolean) {
     try {
       const next = validate(advanced ? JSON.parse(json) : values, defaults);
-      if (done) save(next);
+      if (done && target) {
+        const keys = [
+          ...Object.keys(previous),
+          'stage1_top_k',
+          'max_candidates',
+          'sim_sample_size',
+          'sim_sample_pairs',
+          'pair_min_ratio',
+        ];
+        save(Object.fromEntries(keys.map((k) => [k, next[k]])));
+      } else if (done) save(next);
       else reset(next);
     } catch (e) {
       setError(errorText(e));
@@ -142,27 +196,80 @@ export function Settings({
       setError(errorText(e));
     }
   }
+  function choice(k: string) {
+    const [title, choices] = modes[k];
+    return (
+      <label key={k}>
+        <span className={label}>{title}</span>
+        <select
+          className="w-full"
+          value={String(values[k])}
+          onChange={(e) => update(k, e.target.value)}
+          disabled={values.method === 'legacy' && ['struct_mode', 'pair_mode'].includes(k)}
+        >
+          {Object.entries(choices).map(([v, name]) => (
+            <option key={v} value={v}>
+              {name}
+            </option>
+          ))}
+        </select>
+      </label>
+    );
+  }
+  function numeric(k: string) {
+    const [title, min, max, step] = limits[k];
+    return (
+      <label key={k}>
+        <span className={label}>{title}</span>
+        <input
+          type="number"
+          className="w-full"
+          min={min}
+          max={max}
+          step={step}
+          value={String(values[k] ?? '')}
+          onChange={(e) => update(k, e.target.value === '' ? null : +e.target.value)}
+        />
+      </label>
+    );
+  }
+  function toggle(key: string) {
+    return (
+      <label key={key} className="flex items-center gap-2">
+        <input type="checkbox" checked={!!values[key]} onChange={(e) => update(key, e.target.checked)} />
+        {switches[key]}
+      </label>
+    );
+  }
   return (
-    <Dialog title="Analysis settings" onClose={close} wide>
-      <div className="flex flex-wrap justify-between gap-3">
-        <label className={`${button} cursor-pointer focus-within:ring-1 focus-within:ring-mint`}>
-          <Upload size={15} />
-          Load settings
-          <input
-            className="sr-only"
-            type="file"
-            accept=".json"
-            onChange={(e) => {
-              load(e.target.files?.[0]);
-              e.target.value = '';
-            }}
-          />
-        </label>
-        <button className={link} onClick={() => reset(defaults)}>
-          <RotateCcw size={15} />
-          Restore defaults
-        </button>
-      </div>
+    <Dialog title={target ? 'Dataset scoring' : 'Analysis settings'} onClose={close} wide>
+      {target ? (
+        <p className="text-muted">
+          <strong className="block wrap-anywhere text-slate-100">{target}</strong>
+          Save scoring and sampling limits for this dataset in Improved benchmarks. Identical catalog files
+          share these settings.
+        </p>
+      ) : (
+        <div className="flex flex-wrap justify-between gap-3">
+          <label className={`${button} cursor-pointer focus-within:ring-1 focus-within:ring-mint`}>
+            <Upload size={15} />
+            Load settings
+            <input
+              className="sr-only"
+              type="file"
+              accept=".json"
+              onChange={(e) => {
+                load(e.target.files?.[0]);
+                e.target.value = '';
+              }}
+            />
+          </label>
+          <button className={link} onClick={() => reset(defaults)}>
+            <RotateCcw size={15} />
+            Restore defaults
+          </button>
+        </div>
+      )}
       {advanced ? (
         <textarea
           aria-label="Configuration JSON"
@@ -173,93 +280,139 @@ export function Settings({
         />
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-            <label>
-              <span className={label}>Direction mode</span>
-              <select
-                className="w-full"
-                value={String(values.direction_mode)}
-                onChange={(e) => update('direction_mode', e.target.value)}
-              >
-                <option value="port">Lower port</option>
-                <option value="first_packet">First sender</option>
-                <option value="none">Alternating</option>
-              </select>
-            </label>
-            {Object.entries(modes).map(([k, [title, choices]]) => (
-              <label key={k}>
-                <span className={label}>{title}</span>
-                <select
-                  className="w-full"
-                  value={String(values[k])}
-                  onChange={(e) => update(k, e.target.value)}
-                  disabled={values.method === 'legacy' && ['struct_mode', 'pair_mode'].includes(k)}
-                >
-                  {Object.entries(choices).map(([v, name]) => (
-                    <option key={v} value={v}>
-                      {name}
-                    </option>
+          {!target && (
+            <div className="grid gap-3 sm:grid-cols-3">
+              {['method', 'pair_mode', 'struct_mode'].map(choice)}
+            </div>
+          )}
+          <div className="rounded-xl border border-edge bg-base/40 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="font-semibold">Keyword scoring</h3>
+              {values.method === 'improved' && (
+                <button className={link} onClick={() => setValues({ ...values, ...previous })}>
+                  Use previous scoring
+                </button>
+              )}
+            </div>
+            {values.method === 'improved' ? (
+              <>
+                <div className="my-4 grid gap-4 sm:grid-cols-2">
+                  {Object.entries(tuning).map(([k, [title, min, max, step, hint]]) => (
+                    <label key={k}>
+                      <span className={label}>{title}</span>
+                      <input
+                        type="number"
+                        aria-label={title}
+                        className="w-full"
+                        min={min}
+                        max={max}
+                        step={step}
+                        value={String(values[k] ?? '')}
+                        onChange={(e) => update(k, e.target.value === '' ? null : +e.target.value)}
+                      />
+                      <span className="mt-1 block text-xs text-muted">{hint}</span>
+                    </label>
                   ))}
+                </div>
+                <div className="grid gap-3">
+                  {Object.entries(adjustments).map(([k, [title, hint]]) => (
+                    <label key={k} className="flex cursor-pointer items-start gap-3">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5 shrink-0"
+                        aria-label={title}
+                        checked={!!values[k]}
+                        onChange={(e) => update(k, e.target.checked)}
+                      />
+                      <span>
+                        {title}
+                        <span className="block text-xs leading-5 text-muted">{hint}</span>
+                      </span>
+                    </label>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <p className="mt-2 text-sm text-muted">
+                This profile uses its original scoring and full Bit-use weight. Choose Improved to tune it.
+              </p>
+            )}
+          </div>
+          {!target && (
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+              {toggle('stage1_normalize')}
+              <label className="flex items-center gap-2">
+                Bit byte order
+                <select
+                  value={String(values.bituse_endian)}
+                  onChange={(e) => update('bituse_endian', e.target.value)}
+                >
+                  <option value="big">Big-endian</option>
+                  <option value="little">Little-endian</option>
                 </select>
               </label>
-            ))}
-            {Object.entries(limits).map(([k, [title, min, max, step]]) => (
-              <label key={k}>
-                <span className={label}>{title}</span>
-                <input
-                  type="number"
-                  className="w-full"
-                  min={min}
-                  max={max}
-                  step={step}
-                  value={String(values[k] ?? '')}
-                  onChange={(e) => update(k, e.target.value === '' ? null : +e.target.value)}
-                />
-              </label>
-            ))}
-            <label>
-              <span className={label}>Bit byte order</span>
-              <select
-                className="w-full"
-                value={String(values.bituse_endian)}
-                onChange={(e) => update('bituse_endian', e.target.value)}
-              >
-                <option value="big">Big-endian</option>
-                <option value="little">Little-endian</option>
-              </select>
-            </label>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {Object.entries(switches).map(([key, title]) => (
-              <label key={key} className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={!!values[key]}
-                  onChange={(e) => update(key, e.target.checked)}
-                />
-                {title}
-              </label>
-            ))}
-          </div>
+            </div>
+          )}
+          <details className="border-t border-edge">
+            <summary>Sampling &amp; candidate limits</summary>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              {[
+                'stage1_top_k',
+                'max_candidates',
+                'sim_sample_size',
+                'sim_sample_pairs',
+                ...(target ? [] : ['seed']),
+                'pair_min_ratio',
+              ].map(numeric)}
+            </div>
+            <p className="mt-2 text-xs text-muted">
+              The sample size limits similarity scoring per direction. The message limit controls the whole
+              run.
+            </p>
+          </details>
+          {!target && (
+            <details className="border-t border-edge">
+              <summary>Input, labels &amp; detectors</summary>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                {['direction_mode', 'hex_mode', 'message_unit', 'modbus_label'].map(choice)}
+                {['sparse_ratio', 'session_gap_s', 'tlv_min_coverage', 'tlv_min_presence', 'pos_nfor'].map(
+                  numeric,
+                )}
+              </div>
+              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                {Object.keys(switches)
+                  .filter((k) => k !== 'stage1_normalize')
+                  .map(toggle)}
+              </div>
+            </details>
+          )}
         </>
       )}
-      {error && <Alert>{error}</Alert>}
-      <div className="flex flex-wrap justify-between gap-3">
-        <button
-          className={link}
-          onClick={() => {
-            if (advanced) apply(false);
-            else {
-              setJson(JSON.stringify(values, null, 2));
-              setAdvanced(true);
-            }
-          }}
-        >
-          {advanced ? 'Back to controls' : 'Edit full configuration JSON'}
-        </button>
-        <button className={primary} onClick={() => apply(true)}>
-          Save settings
-        </button>
+      <div className="sticky bottom-0 z-10 -mx-5 -mb-5 space-y-3 border-t border-edge bg-panel p-5 sm:-mx-6 sm:-mb-6">
+        {error && <Alert>{error}</Alert>}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {target ? (
+            <button className={link} onClick={close}>
+              Cancel
+            </button>
+          ) : (
+            <button
+              className={link}
+              onClick={() => {
+                if (advanced) apply(false);
+                else {
+                  setJson(JSON.stringify(values, null, 2));
+                  setAdvanced(true);
+                }
+              }}
+            >
+              {advanced ? 'Back to controls' : 'Edit full configuration JSON'}
+            </button>
+          )}
+          <button className={primary} onClick={() => apply(true)}>
+            {target ? 'Save for dataset' : 'Save settings'}
+          </button>
+        </div>
       </div>
     </Dialog>
   );

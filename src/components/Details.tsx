@@ -79,8 +79,22 @@ function Ranking({ run }: { run: Run }) {
           </Grid>
         </details>
       )}
-      <h2>Stage 2 · Final ranking</h2>
-      <Grid headers={['Rank', 'Field', 'Region', 'Stage 1', 'P(bit)', 'P(offset)', 'Posterior']}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2>Stage 2 · Final ranking</h2>
+        <span className="text-xs text-muted">Bit-use weight ×{String(run.plan.config.bituse_weight)}</span>
+      </div>
+      <Grid
+        headers={[
+          'Rank',
+          'Field',
+          'Region',
+          'Stage 1',
+          'P(bit)',
+          ...(run.plan.config.bituse_weight === 1 ? [] : ['Weighted bit']),
+          'P(offset)',
+          'Posterior',
+        ]}
+      >
         {second?.rows.map((r) => (
           <tr key={r.rank} className={r.rank === 1 ? 'text-mint' : ''}>
             <td>{r.rank}</td>
@@ -91,6 +105,7 @@ function Ranking({ run }: { run: Run }) {
             <td>{r.region}</td>
             <td>#{r.stage1_rank}</td>
             <td>{percent(r.p_bit)}</td>
+            {run.plan.config.bituse_weight !== 1 && <td>{percent(r.effective_bit)}</td>}
             <td>{percent(r.p_offset)}</td>
             <td>{percent(r.posterior)}</td>
           </tr>
@@ -105,11 +120,30 @@ function Ranking({ run }: { run: Run }) {
           <summary>Stage 1 · Clustering constraints</summary>
           {first?.method.scoring === 'size_weighted' && (
             <p className="my-2 text-xs leading-5 text-muted">
-              Each constraint uses a cluster-size weighted mean. When P(d) is 10%, each observed
-              contribution is capped at 20%. Missing evidence is omitted.
+              Each constraint uses a cluster-size weighted mean. When P(d) is 10%, each observed contribution
+              is capped at 20%.{' '}
+              {run.plan.config.similarity_coverage
+                ? 'Missing M scores get neutral weight if any group has a measurement.'
+                : 'Missing evidence is omitted.'}{' '}
+              M coverage counts messages in groups with a similarity score.
             </p>
           )}
-          <Grid headers={['Rank', 'Field', 'Groups', 'P(m)', 'P(r)', 'P(s)', 'P(d)', 'P(f)']}>
+          <Grid
+            headers={[
+              'Rank',
+              'Field',
+              'Groups',
+              'P(m)',
+              'P(r)',
+              'P(s)',
+              'P(d)',
+              'P(f)',
+              'D penalty',
+              'Entropy',
+              'M coverage',
+              'Equivalent rank',
+            ]}
+          >
             {first?.rows.map((r) => (
               <tr key={r.rank}>
                 <td>{r.rank}</td>
@@ -121,6 +155,10 @@ function Ranking({ run }: { run: Run }) {
                 {[r.p_m, r.p_r, r.p_s, r.p_d, r.p_f].map((p, i) => (
                   <td key={i}>{percent(p)}</td>
                 ))}
+                <td>{r.dimension?.reasons.join(', ') || '—'}</td>
+                <td>{percent(r.dimension?.entropy)}</td>
+                <td>{percent(r.m_coverage)}</td>
+                <td>{r.equivalent_rank == null ? '—' : '#' + r.equivalent_rank}</td>
               </tr>
             ))}
           </Grid>

@@ -39,15 +39,19 @@ def main() -> None:
 
     for command in (run_parser, eval_parser, bench_parser):
         command.add_argument("--protocol", choices=sorted(PROTOCOL_TRUE_KEYWORDS), default="")
+        command.add_argument("--config", help="Path to custom JSON configuration file")
     for command in (run_parser, eval_parser):
         command.add_argument("--limit", type=int)
-        command.add_argument("--config", help="Path to custom JSON configuration file")
         command.add_argument("--dli-preset", help="Built-in DLI preset ID or path to a preset JSON file")
         command.add_argument("--dli-variant", help="Standards Library frame variant ID")
         command.add_argument("--dli-field", help="DLI field name used only for evaluation")
         command.add_argument("--packet-bits", type=int, nargs="+", help="DLI wire length or per-packet lengths")
     args = parser.parse_args()
 
+    try:
+        cfg = Config.from_json(Path(args.config).read_text(encoding="utf-8-sig")) if args.config else Config()
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
     if args.command == "bench":
         with open(args.out_csv, "w", encoding="utf-8", newline="") as stream:
             columns = ["file","protocol","requested","available","consumed","evaluated","shortfall",
@@ -62,13 +66,12 @@ def main() -> None:
                 if proto not in PROTOCOL_TRUE_KEYWORDS:
                     proto = ""
                 for size in args.sizes:
-                    row = run_benchmark_on_pcap(str(f), proto, max_messages=size)
+                    row = run_benchmark_on_pcap(str(f), proto, config=cfg, max_messages=size)
                     key = (row["sha256"], size)
                     if key not in seen:
                         writer.writerow(row)
                         seen.add(key)
         return
-    cfg = Config.from_json(Path(args.config).read_text(encoding="utf-8")) if args.config else Config()
     dli = None
     try:
         if args.dli_preset or args.dli_field or args.dli_variant or args.packet_bits:

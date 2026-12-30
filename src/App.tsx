@@ -108,6 +108,7 @@ export default function App() {
   const [limit, setLimit] = useState(100);
   const [run, setRun] = useState<Run>();
   const [batch, setBatch] = useState<Batch>();
+  const [overrides, setOverrides] = useState(new Map<string | File, Config>());
   const [tab, setTab] = useState<Tab>('Overview');
   const [modal, setModal] = useState<Modal>();
   const [cluster, setCluster] = useState('');
@@ -140,7 +141,8 @@ export default function App() {
     setStopped(true);
   }
 
-  async function execute(plans: Plan[], multiple = false) {
+  async function execute(plans: Plan[], seedCount?: number) {
+    const multiple = seedCount != null;
     close();
     abort.current?.abort();
     const controller = new AbortController();
@@ -153,12 +155,10 @@ export default function App() {
     setFailed(undefined);
     const start = Date.now();
     const results: Batch['results'] = [];
-    const jobs = plans.map((p) => p.source);
-    const plan = { config: plans[0].config, limit: plans[0].limit };
-    if (multiple) setBatch({ jobs, plan, results: [] });
+    if (multiple) setBatch({ jobs: plans, seedCount, results: [] });
     for (const [index, item] of plans.entries()) {
-      const name = item.source.title;
-      const current = { name, start, index, count: multiple ? jobs.length : undefined };
+      const name = item.source.title + (seedCount && seedCount > 1 ? ' · seed ' + item.config.seed : '');
+      const current = { name, start, index, count: multiple ? plans.length : undefined };
       setJob({ ...current, stage: stages.start });
       setLogs((list) => [...list, { name, steps: {}, status: 'Running', batch: multiple }]);
       function update(change: (log: PipelineLog) => PipelineLog) {
@@ -182,8 +182,10 @@ export default function App() {
         if (multiple) results.push({ row: summary(result) });
         else {
           setRun(result);
-          setConfig(item.config);
-          setLimit(item.limit);
+          if (!item.scoped) {
+            setConfig(item.config);
+            setLimit(item.limit);
+          }
           setCluster('');
           setTab((current) => (current === 'Pipeline' || current === 'Rules' ? current : 'Overview'));
           close();
@@ -197,7 +199,7 @@ export default function App() {
           setFailed(item);
         }
       }
-      if (multiple) setBatch({ jobs, plan, results: [...results] });
+      if (multiple) setBatch({ jobs: plans, seedCount, results: [...results] });
     }
     setJob(undefined);
     abort.current = null;
@@ -416,7 +418,9 @@ export default function App() {
         )}
         {!busy && changed && tab !== 'Benchmarks' && (
           <Alert>
-            Settings or limit changed. Run analysis to update the results and exports.
+            {run.plan.scoped
+              ? 'Showing a benchmark with dataset settings. A new run will use Analysis settings.'
+              : 'Settings or limit changed. Run analysis to update the results and exports.'}
             <button
               className={`${link} ml-3`}
               onClick={() => {
@@ -424,7 +428,7 @@ export default function App() {
                 setLimit(run.plan.limit);
               }}
             >
-              Revert
+              {run.plan.scoped ? 'Use these settings globally' : 'Revert'}
             </button>
           </Alert>
         )}
@@ -437,10 +441,20 @@ export default function App() {
             batch={batch}
             busy={busy}
             running={!!job?.count}
-            onStart={(sources) =>
+            config={config}
+            overrides={overrides}
+            setOverrides={setOverrides}
+            onStart={(sources, count) =>
               execute(
-                sources.map((source) => ({ source, limit, config })),
-                true,
+                sources.flatMap(({ source, settings }) =>
+                  Array.from({ length: count }, (_, i) => ({
+                    source,
+                    limit,
+                    scoped: settings !== undefined,
+                    config: { ...config, ...settings, seed: (Number(config.seed) + i) % 2147483648 },
+                  })),
+                ),
+                count,
               )
             }
             onOpen={(p) => execute([p])}
@@ -476,7 +490,8 @@ export default function App() {
             const next = { ...catalog.catalog };
             if (folder) next.local = folder;
             else delete next.local;
-            if (batch?.jobs.some((j) => j.localFile)) setBatch(undefined);
+            setOverrides((current) => new Map([...current].filter(([key]) => typeof key === 'string')));
+            if (batch?.jobs.some((j) => j.source.localFile)) setBatch(undefined);
             setCatalog({ ...catalog, catalog: next });
           }}
           current={failed?.source ?? source}

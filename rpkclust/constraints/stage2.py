@@ -101,6 +101,16 @@ def compute_position_prob(
     return p_off
 
 
+def effective_bit_probability(p_bit: float, config: Config) -> float:
+    """Apply a positive log-odds weight while retaining the original bit-use statistic."""
+    weight = config.bituse_weight if config.method == "improved" else 1.0
+    if type(weight) not in (int, float) or not 0.5 <= weight <= 1:
+        raise ValueError("bituse_weight must be between 0.5 and 1")
+    if weight == 1.0:
+        return p_bit
+    return p_bit**weight / (p_bit**weight + (1 - p_bit)**weight)
+
+
 def evaluate_stage2(
     messages: List[Message], stage1_result: Stage1Result, config: Config, direction: str = "c2s"
 ) -> Optional[KeywordResult]:
@@ -135,10 +145,11 @@ def evaluate_stage2(
         p_bit, bit_details = compute_bit_use_prob(
             valid_values, endian=config.bituse_endian, dmax_mode=config.dmax_mode, prob_clip=config.prob_clip
         )
+        effective = effective_bit_probability(p_bit, config)
         p_offset = compute_position_prob(cand, config, prob_clip=config.prob_clip)
 
         # R-12: pass prob_clip from config (default None = no clamp, only numeric guard)
-        posterior = combine_two_stage(p_f=p_f, p_bit=p_bit, p_offset=p_offset, prob_clip=config.prob_clip)
+        posterior = combine_two_stage(p_f=p_f, p_bit=effective, p_offset=p_offset, prob_clip=config.prob_clip)
 
         candidates_evaluated.append(
             {
@@ -150,6 +161,7 @@ def evaluate_stage2(
                 "p_s": p_s,
                 "p_d": p_d,
                 "p_bit": p_bit,
+                "effective_bit": effective,
                 "p_offset": p_offset,
                 "bit_details": bit_details,
             }
@@ -185,12 +197,18 @@ def rank_pairs(
     if not left.details.get("coupling") or not right.details.get("coupling"):
         return {}, []
     index = {c.key(): i for i, c in enumerate(candidates)}
+
+    def eligible(stage: Stage1Result) -> list:
+        observations = stage.details.get("observations", {})
+        return [r for r in stage.ranking if not observations.get(r.candidate.key(), {}).get("equivalent_rank")]
+
     scores = []
-    for a in left.ranking:
+    right_pool = eligible(right)
+    for a in eligible(left):
         if not any(k is not None for k in a.clusters):
             continue
         i = index[a.candidate.key()]
-        for b in right.ranking:
+        for b in right_pool:
             if not any(k is not None for k in b.clusters):
                 continue
             j = index[b.candidate.key()]
@@ -215,8 +233,8 @@ def rank_pairs(
     for rank, (prior, i, j, ra, rb) in enumerate(selected, 1):
         a, b = sides["c2s"][i], sides["s2c"][j]
         post = math.sqrt(
-            combine_two_stage(prior, a["p_bit"], a["p_offset"], config.prob_clip)
-            * combine_two_stage(prior, b["p_bit"], b["p_offset"], config.prob_clip)
+            combine_two_stage(prior, a["effective_bit"], a["p_offset"], config.prob_clip)
+            * combine_two_stage(prior, b["effective_bit"], b["p_offset"], config.prob_clip)
         )
         pairs.append(dict(c2s=i, s2c=j, p_r_c2s=ra, p_r_s2c=rb, prior=prior, rank=rank, posterior=post))
     pairs.sort(key=lambda x: -x["posterior"])

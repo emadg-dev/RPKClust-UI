@@ -282,7 +282,7 @@ def run_pipeline(
                                 "length": r["candidate"].length,
                                 "region": r["candidate"].region,
                                 "posterior": r["posterior"],
-                                "p_bit": r["p_bit"],
+                                "p_bit": r["p_bit"], "effective_bit": r["effective_bit"],
                                 "p_offset": r["p_offset"],
                                 "p_f": r["p_f"],
                             } for r in kw_res.ranking

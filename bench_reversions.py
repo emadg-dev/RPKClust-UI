@@ -92,9 +92,9 @@ def controls(trace: Trace, meta: dict, cases: Sequence[str]) -> list[dict]:
             result.append(measure(trace, meta, case, legacy.keywords))
             continue
         if case == "improved":
-            result.append(
-                measure(trace, meta, case, run_pipeline(trace, Config()).keywords)
-            )
+            # Reproduce the improved method used in the original stage-1 audit.
+            previous = Config(dimension_capacity=False, min_cluster_entropy=0.0)
+            result.append(measure(trace, meta, case, run_pipeline(trace, previous).keywords))
             continue
         flags = set(case.split("+"))
         if not trace.pairs:

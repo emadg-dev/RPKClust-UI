@@ -70,6 +70,13 @@ class Config:
     stage1_normalize: Optional[bool] = None
     norm_range: Tuple[float, float] = (0.1, 0.95)
 
+    # Improved ranking only. The audit and historical profiles keep their original scores.
+    dimension_capacity: bool = True
+    min_cluster_entropy: float = 0.1
+    similarity_coverage: bool = False
+    unique_partitions: bool = False
+    bituse_weight: float = 1.0
+
     # Stage 2 Self-constraints
     pos_for: Tuple[float, float, float] = (0.95, 0.01, 0.70)  # base, slope, floor
     pos_nfor: float = 0.60
@@ -92,6 +99,18 @@ class Config:
     def __post_init__(self) -> None:
         if self.stage1_normalize is None:
             self.stage1_normalize = self.method == "paper"
+        for key in ("dimension_capacity", "similarity_coverage", "unique_partitions"):
+            if type(getattr(self, key)) is not bool:
+                raise ValueError(f"Invalid {key}")
+        for key, lower in (("min_cluster_entropy", 0.0), ("bituse_weight", 0.5)):
+            value = getattr(self, key)
+            if type(value) not in (int, float) or not lower <= value <= 1:
+                raise ValueError(f"{key} must be between {lower} and 1")
+            setattr(self, key, float(value))
+        if self.method != "improved":
+            self.dimension_capacity = self.similarity_coverage = self.unique_partitions = False
+            self.min_cluster_entropy = 0.0
+            self.bituse_weight = 1.0
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -101,15 +120,18 @@ class Config:
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Config":
-        cfg = cls(method=data.get("method", cls.method))
+        if not isinstance(data, dict):
+            raise ValueError("Expected a settings object")
+        fields = {}
         for k, v in data.items():
             if k in cls.__dataclass_fields__:
                 # Ensure tuples if expected
-                current_val = getattr(cfg, k)
+                current_val = getattr(cls, k, None)
                 if isinstance(current_val, tuple) and isinstance(v, list):
-                    setattr(cfg, k, tuple(v))
+                    fields[k] = tuple(v)
                 else:
-                    setattr(cfg, k, v)
+                    fields[k] = v
+        cfg = cls(**fields)
         if data.get("struct_mode") == "mafft":
             cfg.struct_mode = "length"  # Earlier exports used this name for the length proxy.
         for key, options in {

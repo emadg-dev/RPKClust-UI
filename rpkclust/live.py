@@ -44,10 +44,17 @@ def _snapshot(stage: str, result: Any) -> tuple[dict, list[dict]]:
             _field(c) for c in pool
         ]
     if stage == "stage1":
-        return {"Ranked": len(result.ranking), "Shortlisted": len(result.top_k)}, [
-            {"Rank": c.rank, **_field(c.candidate), "P(m)": c.p_m, "P(r)": c.p_r,
-             "P(s)": c.p_s, "P(d)": c.p_d, "P(f)": c.p_f} for c in result.ranking
-        ]
+        observations = result.details.get("observations", {})
+        rows = []
+        for c in result.ranking:
+            obs = observations.get(c.candidate.key(), {})
+            dim = obs.get("dimension", {})
+            rows.append({"Rank": c.rank, **_field(c.candidate), "P(m)": c.p_m, "P(r)": c.p_r,
+                         "P(s)": c.p_s, "P(d)": c.p_d, "P(f)": c.p_f,
+                         "D penalty": ", ".join(dim.get("reasons", [])) or None,
+                         "Entropy": dim.get("entropy"), "M coverage": obs.get("m_coverage"),
+                         "Equivalent rank": obs.get("equivalent_rank")})
+        return {"Ranked": len(result.ranking), "Shortlisted": len(result.top_k)}, rows
     if stage == "stage2":
         if result is None:
             return {"Ranked": 0, "Keyword": "No evidence"}, []
@@ -57,7 +64,7 @@ def _snapshot(stage: str, result: Any) -> tuple[dict, list[dict]]:
                           "Bytes": result.candidate.length, "Posterior": result.posterior})
         return facts, [
             {"Rank": i, **_field(row["candidate"]), "P(bit)": row["p_bit"],
-             "P(offset)": row["p_offset"], "Posterior": row["posterior"]}
+             "Weighted bit": row["effective_bit"], "P(offset)": row["p_offset"], "Posterior": row["posterior"]}
             for i, row in enumerate(result.ranking, 1)
         ]
     if stage == "cluster":

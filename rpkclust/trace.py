@@ -45,7 +45,7 @@ from rpkclust.constraints.stage1 import (
     compute_pairwise_similarity,
 )
 from rpkclust.constraints.stage2 import (
-    compute_bit_use_prob, compute_position_prob,
+    compute_bit_use_prob, compute_position_prob, effective_bit_probability,
 )
 
 # Cap for the dataset-level rule matrix (spec 3.3).
@@ -832,6 +832,10 @@ def _consistency_impl(capture: PipelineCapture, config: Config) -> Dict[str, Any
                     "field": "p_bit", "pipeline": r["p_bit"],
                     "recomputed": p_bit,
                 })
+            effective = effective_bit_probability(p_bit, config)
+            if abs(effective - r["effective_bit"]) > 1e-9:
+                mismatches.append({"direction": d, "field": "effective_bit",
+                                   "pipeline": r["effective_bit"], "recomputed": effective})
             if abs(p_offset - r["p_offset"]) > 1e-9:
                 mismatches.append({
                     "direction": d,
@@ -964,12 +968,16 @@ def _stage1_section(capture: PipelineCapture, config: Config,
     for sc in s1.ranking:
         clusters = sc.clusters
         mr = s1.details.get("raw", {}).get(sc.candidate.key())
+        obs = s1.details.get("observations", {}).get(sc.candidate.key(), {})
         rows.append({
             "offset": sc.candidate.offset,
             "length": sc.candidate.length,
             "region": sc.candidate.region,
             "kind": sc.candidate.kind,
             "n_clusters": len(clusters),
+            "dimension": obs.get("dimension"),
+            "equivalent_rank": obs.get("equivalent_rank"),
+            "m_coverage": obs.get("m_coverage"),
             "n_distinct": len([k for k in clusters if k is not None]),
             "singletons": sum(1 for v in clusters.values() if len(v) == 1),
             "raw": ({"p_m": mr[0], "p_r": mr[1], "p_s": mr[2]}
@@ -1002,6 +1010,7 @@ def _stage2_section(capture: PipelineCapture, config: Config,
             "length": cand.length,
             "region": cand.region,
             "p_bit": r["p_bit"],
+            "effective_bit": r["effective_bit"],
             "p_offset": r["p_offset"],
             "p_f": r["p_f"],
             "posterior": r["posterior"],
@@ -1525,6 +1534,7 @@ def build_message_trace(capture: PipelineCapture, message_id: int,
         dimension = {
             "r_distinct": r_distinct,
             "r_single": r_single,
+            **(actual["dimension"] if actual else {}),
             "p_d": sc_row.p_d if sc_row is not None else None,
         }
 
@@ -1547,6 +1557,7 @@ def build_message_trace(capture: PipelineCapture, message_id: int,
                     "int_value": int_value,
                     "msb": msb,
                     "p_bit": r2["p_bit"],
+                    "effective_bit": r2["effective_bit"],
                     "p_offset": r2["p_offset"],
                     "posterior": r2["posterior"],
                     "rank": next(i + 1 for i, r in enumerate(kw.ranking)

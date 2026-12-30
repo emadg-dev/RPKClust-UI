@@ -12,6 +12,7 @@ from itertools import combinations
 from statistics import median
 from typing import Callable, List, Dict, Optional
 import difflib
+import math
 import random
 from rpkclust.model import Message, Candidate, Pair, ScoredCandidate, Stage1Result
 from rpkclust.config import Config
@@ -448,14 +449,29 @@ def evaluate_stage1(
     use_pairs = bool(partners) and len(partners) >= config.pair_min_ratio * len(rows)
     similarities = _similarities(rows, boundary_b, config)
     observations, coupling, summaries = {}, [], {}
+    aggregate = config.method == "improved"
     r_min, r_max = 1.0, 0.0
     for idx, (cand, vals) in enumerate(zip(candidates, values)):
         groups = defaultdict(list)
         for msg in rows:
             groups[vals[msg.id]].append(msg.id)
-        distinct = len(groups) - int(None in groups)
-        singles = sum(len(ids) == 1 for ids in groups.values())
-        dim = 0.95 if distinct / len(rows) < 0.5 and singles / len(groups) < 0.5 else 0.1
+        sizes = [len(ids) for k, ids in groups.items() if k is not None]
+        distinct = len(sizes)
+        valid_n = sum(sizes)
+        entropy = None
+        if distinct > 1:
+            entropy = -sum(n / valid_n * math.log2(n / valid_n) for n in sizes) / math.log2(distinct)
+        capacity = len(rows)
+        if aggregate and config.dimension_capacity and 8 * cand.length < capacity.bit_length():
+            capacity = 1 << (8 * cand.length)
+        reasons = []
+        if distinct / capacity >= 0.5:
+            reasons.append("capacity" if capacity < len(rows) else "distinct")
+        if sum(len(ids) == 1 for ids in groups.values()) / len(groups) >= 0.5:
+            reasons.append("singletons")
+        if aggregate and entropy is not None and entropy < config.min_cluster_entropy:
+            reasons.append("entropy")
+        dim = 0.1 if reasons else 0.95
         inner, outer = defaultdict(list), defaultdict(list)
         for a, b, score in similarities:
             x, y = vals[a], vals[b]
@@ -480,14 +496,18 @@ def evaluate_stage1(
             rs = _coupling(groups, partners, values[partner])
             coupling.append(scores)
         observations[cand.key()] = (groups, ms, rs, ss, dim, partner)
+        measured = sum(len(groups[k]) for k, value in ms.items() if k is not None and value is not None)
+        summaries[cand.key()] = {
+            "partner": partner, "m": ms, "r": rs, "s": ss,
+            "dimension": {"r_distinct": distinct / capacity, "entropy": entropy, "reasons": reasons},
+            "m_coverage": measured / valid_n if valid_n else None,
+        }
     limits = []
     for col in (1, 2, 3):
         observed = [v for obs in observations.values() for v in obs[col].values() if v is not None]
         limits.append((min(observed), max(observed)) if observed else (0, 0))
     if use_pairs:
         limits[1] = r_min, r_max
-
-    aggregate = config.method == "improved"
 
     def evidence(v: float, col: int, dimension: float) -> float:
         if config.stage1_normalize:
@@ -507,6 +527,9 @@ def evaluate_stage1(
             normalized = {
                 k: evidence(v, col, dim) for k, v in measures.items() if v is not None and k is not None
             }
+            # Neutral weight for missing M only when at least one group has a measurement.
+            if aggregate and col == 0 and config.similarity_coverage and normalized:
+                normalized.update({k: 0.5 for k, v in measures.items() if k is not None and v is None})
             priors.append(_average(normalized, groups))
             if col == 1:
                 continue
@@ -545,12 +568,21 @@ def evaluate_stage1(
         else:
             pf = posterior_fn(obs, fwd, back, config.prob_clip)
         ranked.append(ScoredCandidate(cand, *priors, dim, pf, clusters=dict(groups)))
-        summaries[cand.key()] = {"partner": partner, "m": ms, "r": rs, "s": ss}
     ranked.sort(key=lambda r: -r.p_f)
     ranked = [replace(s, rank=i) for i, s in enumerate(ranked, 1)]
+    shortlist = []
+    partitions = {}
+    for item in ranked:
+        if aggregate and config.unique_partitions:
+            partition = frozenset(frozenset(ids) for ids in item.clusters.values())
+            first = partitions.setdefault(partition, item.rank)
+            if first != item.rank:
+                summaries[item.candidate.key()]["equivalent_rank"] = first
+                continue
+        shortlist.append(item.candidate)
     return Stage1Result(
         ranked,
-        [r.candidate for r in ranked[: config.stage1_top_k]],
+        shortlist[: config.stage1_top_k],
         {
             "scoring": "size_weighted" if aggregate else "per_cluster",
             "raw": raw,

@@ -7,7 +7,15 @@ import type {
   DliPreset,
 } from './types';
 
-export type Config = Record<string, number | boolean | string | number[] | string[] | null>;
+export interface ScoringOptions {
+  dimension_capacity: boolean;
+  min_cluster_entropy: number;
+  similarity_coverage: boolean;
+  unique_partitions: boolean;
+  bituse_weight: number;
+}
+export type Config = Record<string, number | boolean | string | number[] | string[] | null> &
+  Partial<ScoringOptions>;
 
 export interface Catalog {
   catalog: Record<string, SourceMeta>;
@@ -30,6 +38,7 @@ interface UploadInput {
   base64?: string;
 }
 export interface Source {
+  sha256?: string;
   title: string;
   group: string;
   file: string;
@@ -38,6 +47,7 @@ export interface Source {
 }
 export interface Plan {
   source: Source;
+  scoped?: boolean;
   limit: number;
   config: Config;
 }
@@ -160,6 +170,7 @@ export function dataset(source: SourceMeta, data: DatasetMeta, protocol = data.p
     title: data.name,
     group: source.short_name,
     file: data.file.split('/').pop()!,
+    sha256: data.sha256,
     input: { kind: 'dataset', source_id: source.id, dataset_id: data.id },
   };
 }
@@ -171,7 +182,11 @@ export function requestFor(plan: Plan) {
 // Keep one warm interpreter between runs. An abort terminates only the requesting worker.
 let idle: Worker | undefined;
 
-function browserApi<T>(body: object, signal: AbortSignal, progress?: (event: StageEvent) => void): Promise<T> {
+function browserApi<T>(
+  body: object,
+  signal: AbortSignal,
+  progress?: (event: StageEvent) => void,
+): Promise<T> {
   signal.throwIfAborted();
   const worker = idle ?? new Worker('/runner.js');
   idle = undefined;

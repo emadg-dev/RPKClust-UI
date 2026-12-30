@@ -147,9 +147,15 @@ New analyses default to **Improved**. In Settings → Inference choose **Audit v
 
 **Improved** combines the available cluster observations of each constraint into a single size-weighted mean. A failed dimension check limits each contribution to 0.20. Min–max normalization is off by default. Joint request/response field selection, message preparation and labels follow the audit implementation. The [experiment report in Persian](docs/audit-fa/05-stage1-reversions.md) includes per-file regressions, keyword accuracy and the ablation results.
 
+**Settings → Keyword scoring** controls the field capacity check, minimum cluster entropy, similarity coverage, shortlist diversity and Bit-use weight. Improved defaults to checking capacity and an entropy floor of 0.10. Bit-use stays active at full weight by default. Choose **Use previous scoring** to reproduce the earlier Improved settings.
+
+Use **Benchmarks → Dataset scoring → Customize** to override scoring for a dataset in the current tab. Run 1, 5, 10 or 20 consecutive seeds and export the CSV to keep each run's settings. The [runtime tuning guide in Persian](docs/audit-fa/08-runtime-tuning.md) includes before-and-after scores, limitations and reproduction steps.
+
 The new [ITI collection](data/iti/README.md) contains a filtered HART-IP capture and two Modbus TCP test captures from [ITI / ICS-Security-Tools contributors](https://github.com/ITI/ICS-Security-Tools) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It is available in both Import and Benchmarks.
 
 ### Audit v2
+
+The [keyword offset audit in Persian](docs/audit-fa/09-keyword-offsets.md) maps each reference to its header and compares the extracted values with TShark and pymavlink. It covers the network catalog and the logical bit positions in all DLI presets.
 
 The [implementation report in Persian](docs/audit-fa/04-implementation.md) documents the measurement protocol and the remaining Figure 1 mismatch. Plain hex defaults to unknown direction. Set `hex_mode` to `alternate` for synthetic examples. Select `message_unit=application` for DNP3 transport reassembly or multi-unit Modbus frames. The dashboard exposes both choices in Settings.
 

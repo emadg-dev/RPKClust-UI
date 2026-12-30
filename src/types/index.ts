@@ -24,6 +24,7 @@ export interface DatasetMeta {
   file: string;
   packets?: number;
   duplicate_of?: string | null;
+  sha256?: string;
   localFile?: File;
   exists?: boolean;
   file_size_kb?: number;
@@ -170,6 +171,9 @@ export interface Stage1Row {
   kind: string;
   n_clusters: number;
   n_distinct: number;
+  dimension: { r_distinct: number; entropy: number | null; reasons: string[] } | null;
+  equivalent_rank: number | null;
+  m_coverage: number | null;
   singletons: number;
   raw: Stage1Raw;
   p_m: number;
@@ -204,6 +208,7 @@ export interface Stage2Row {
   length: number;
   region: string;
   p_bit: number;
+  effective_bit: number;
   p_offset: number;
   p_f: number;
   posterior: number;
@@ -397,6 +402,8 @@ export interface StructureInfo {
 export interface DimensionInfo {
   r_distinct: number;
   r_single: number;
+  entropy?: number | null;
+  reasons?: string[];
   p_d: number;
 }
 
@@ -414,6 +421,7 @@ export interface PathStage2 {
   int_value: number;
   msb: number;
   p_bit: number;
+  effective_bit: number;
   p_offset: number;
   posterior: number;
   rank: number;

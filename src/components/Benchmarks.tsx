@@ -7,15 +7,21 @@ import {
   inBrowser,
   percent,
   type Catalog,
+  type Config,
   type Plan,
   type Source,
   type Summary,
 } from '../workspace';
 import { Card, Grid, link, primary } from './ui';
+import { Settings } from './Settings';
+
+function keyFor(source: Source) {
+  return source.localFile ?? source.sha256 ?? JSON.stringify(source.input);
+}
 
 export interface Batch {
-  plan: Omit<Plan, 'source'>;
-  jobs: Source[];
+  jobs: Plan[];
+  seedCount: number;
   results: { row?: Summary; error?: string }[];
 }
 
@@ -24,6 +30,9 @@ export function Benchmarks({
   batch,
   busy,
   running,
+  config,
+  overrides,
+  setOverrides,
   onStart,
   onOpen,
 }: {
@@ -31,18 +40,25 @@ export function Benchmarks({
   batch?: Batch;
   busy: boolean;
   running: boolean;
-  onStart: (sources: Source[]) => void;
+  config: Config;
+  overrides: Map<string | File, Config>;
+  setOverrides: (next: Map<string | File, Config>) => void;
+  onStart: (sources: { source: Source; settings?: Config }[], count: number) => void;
   onOpen: (plan: Plan) => void;
 }) {
-  const first = batch?.jobs[0]?.input;
+  const first = batch?.jobs[0]?.source.input;
+  const [target, setTarget] = useState<Source>();
+  const seed = Number(config.seed);
   const [collection, setCollection] = useState(() => {
     if (first?.kind === 'upload' && catalog.catalog.local) return 'local';
     if (first?.kind !== 'dataset') return Object.keys(catalog.catalog)[0];
     const mixed = batch?.jobs.some(
-      ({ input }) => input.kind === 'dataset' && input.source_id !== first.source_id,
+      ({ source: { input } }) => input.kind === 'dataset' && input.source_id !== first.source_id,
     );
     return mixed ? 'all' : first.source_id;
   });
+  const [repeats, setRepeats] = useState(batch?.seedCount ?? 1);
+  const [selected, setSelected] = useState('');
   const [fileSize, setFileSize] = useState('');
   const sources =
     collection === 'all'
@@ -51,24 +67,55 @@ export function Benchmarks({
   const [protocol, setProtocol] = useState(first?.kind === 'upload' ? first.protocol : '');
   const variants =
     collection === 'binaryinferno' ? [...new Set(sources[0].datasets.map((d) => d.packets))] : [];
-  const jobs = sources.flatMap((source) =>
+  const available = sources.flatMap((source) =>
     source.datasets
       .filter((d) => d.exists && (!fileSize || !variants.length || d.packets === +fileSize))
       .map((d) => dataset(source, d, protocol)),
   );
-  const unique = new Map<string, number>();
-  for (const { row } of batch?.results ?? [])
-    if (row?.v_measure != null) unique.set(row.packet_sha256 ?? row.sha256, row.v_measure);
-  const scores = [...unique.values()];
-  const avg = scores.length ? scores.reduce((s, v) => s + v, 0) / scores.length : null;
+  const jobs = selected === '' ? available : available.filter((_, i) => String(i) === selected);
+  const active = config.method === 'improved';
+  const custom = jobs.filter((source) => overrides.has(keyFor(source)));
+  function edit(source: Source, options?: Config) {
+    const next = new Map(overrides);
+    if (options) next.set(keyFor(source), options);
+    else next.delete(keyFor(source));
+    setOverrides(next);
+    setTarget(undefined);
+  }
+  const grouped = new Map<string, { name: string; scores: Map<number, number> }>();
+  for (const [i, { row }] of (batch?.results ?? []).entries()) {
+    if (!batch || row?.v_measure == null) continue;
+    const hash = row.packet_sha256 ?? row.sha256;
+    const entry = grouped.get(hash) ?? { name: row.dataset, scores: new Map<number, number>() };
+    entry.scores.set(Number(batch.jobs[i].config.seed), row.v_measure);
+    grouped.set(hash, entry);
+  }
+  const metrics = Array.from(grouped, ([hash, { name, scores }]) => {
+    const vs = [...scores.values()];
+    const mean = vs.reduce((a, b) => a + b, 0) / vs.length;
+    return {
+      hash,
+      name,
+      mean,
+      count: vs.length,
+      min: Math.min(...vs),
+      max: Math.max(...vs),
+      sd: Math.sqrt(vs.reduce((sum, v) => sum + (v - mean) ** 2, 0) / vs.length),
+    };
+  });
+  const avg = metrics.length ? metrics.reduce((s, v) => s + v.mean, 0) / metrics.length : null;
+  const multi = (batch?.seedCount ?? 1) > 1;
   function save() {
     if (!batch) return;
     csv(
       'rpk-benchmarks',
       batch.results.map(({ row, error }, i) => ({
-        source: batch.jobs[i].group,
-        dataset: batch.jobs[i].title,
-        limit: batch.plan.limit,
+        source: batch.jobs[i].source.group,
+        dataset: batch.jobs[i].source.title,
+        limit: batch.jobs[i].limit,
+        seed: batch.jobs[i].config.seed,
+        settings: batch.jobs[i].config,
+        dataset_scoring: batch.jobs[i].scoped ?? false,
         messages: row?.messages,
         labeled: row?.labeled,
         clusters: row?.clusters,
@@ -108,7 +155,11 @@ export function Benchmarks({
           aria-label="Benchmark collection"
           value={collection}
           disabled={busy}
-          onChange={(e) => setCollection(e.target.value)}
+          onChange={(e) => {
+            setSelected('');
+            setFileSize('');
+            setCollection(e.target.value);
+          }}
         >
           {Object.values(catalog.catalog).map((s) => (
             <option key={s.id} value={s.id}>
@@ -137,7 +188,10 @@ export function Benchmarks({
             aria-label="Source file size"
             value={fileSize}
             disabled={busy}
-            onChange={(e) => setFileSize(e.target.value)}
+            onChange={(e) => {
+              setSelected('');
+              setFileSize(e.target.value);
+            }}
           >
             <option value="">All file sizes</option>
             {variants.map((n) => (
@@ -147,11 +201,99 @@ export function Benchmarks({
             ))}
           </select>
         )}
-        <button className={primary} disabled={busy || !jobs.length} onClick={() => onStart(jobs)}>
+        <select
+          className="max-w-full sm:max-w-60"
+          aria-label="Benchmark dataset"
+          disabled={busy}
+          value={selected}
+          onChange={(e) => setSelected(e.target.value)}
+        >
+          <option value="">All datasets</option>
+          {available.map((s, i) => (
+            <option value={i} key={i}>
+              {collection === 'all' ? s.group + ' · ' : ''}
+              {s.title}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="Seeds per dataset"
+          value={repeats}
+          disabled={busy}
+          onChange={(e) => setRepeats(Number(e.target.value))}
+        >
+          {[1, 5, 10, 20].map((n) => (
+            <option key={n} value={n}>
+              {n} {n === 1 ? 'seed' : 'seeds'}
+            </option>
+          ))}
+        </select>
+        <button
+          className={primary}
+          disabled={busy || !jobs.length}
+          onClick={() =>
+            onStart(
+              jobs.map((source) => ({
+                source,
+                settings: active ? overrides.get(keyFor(source)) : undefined,
+              })),
+              repeats,
+            )
+          }
+        >
           <Play size={15} />
-          Run {jobs.length} datasets
+          {repeats === 1
+            ? `Run ${jobs.length} ${jobs.length === 1 ? 'dataset' : 'datasets'}`
+            : `Start ${jobs.length * repeats} runs`}
         </button>
       </div>
+      {active && (
+        <details className="mb-3 rounded-xl border border-edge px-4">
+          <summary>Dataset scoring · {custom.length} customized</summary>
+          <p className="pb-2 text-xs text-muted">
+            These settings apply to future benchmarks in this session. Other datasets use Analysis settings.
+          </p>
+          <div className="mb-3 max-h-56 divide-y divide-edge overflow-auto">
+            {jobs.map((source, i) => {
+              const saved = overrides.get(keyFor(source));
+              return (
+                <div key={i} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                  <span className="min-w-0 wrap-anywhere">
+                    <span className="text-xs text-muted">{source.group} · </span>
+                    {source.title}
+                    {saved && <span className="ml-2 text-xs text-iris">Custom</span>}
+                  </span>
+                  <div className="flex gap-3">
+                    {saved && (
+                      <button className={link} disabled={busy} onClick={() => edit(source)}>
+                        Clear
+                      </button>
+                    )}
+                    <button className={link} disabled={busy} onClick={() => setTarget(source)}>
+                      {saved ? 'Edit' : 'Customize'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </details>
+      )}
+      {target && (
+        <Settings
+          config={{ ...config, ...overrides.get(keyFor(target)) }}
+          defaults={catalog.defaults}
+          target={target.group + ' · ' + target.title}
+          close={() => setTarget(undefined)}
+          save={(options) => edit(target, options)}
+        />
+      )}
+      {repeats > 1 && (
+        <p className="mb-4 text-xs leading-5 text-muted">
+          Each dataset uses {repeats} consecutive seeds starting at {seed}. If every message and pair fits the
+          sample limits, scores repeat.
+        </p>
+      )}
       {collection === 'local' && catalog.catalog.local?.dli && (
         <p className="mb-4 text-xs text-muted">
           DLI packet folder · {catalog.catalog.local.dli.label || 'No reference field'} · the same preset
@@ -168,74 +310,120 @@ export function Benchmarks({
       )}
       {!batch ? (
         <p className="max-w-2xl leading-6 text-muted">
-          Each dataset runs once with the selected message limit and settings. The comparison includes only
-          completed runs with labels. You can stop the batch and export partial results.
+          V-measure is averaged across completed seeds for each labeled dataset, then across unique datasets.
+          You can stop the batch and export partial results.
         </p>
       ) : (
         <>
           <div className="mb-5 flex flex-wrap items-center justify-between gap-2 text-muted">
             <span>
-              {batch.results.length} / {batch.jobs.length} processed · Limit {batch.plan.limit} per dataset
+              {batch.results.length} / {batch.jobs.length} processed · Limit {batch.jobs[0].limit} per dataset
             </span>
             <span>
-              Mean V-measure <strong className="ml-1 text-slate-100">{percent(avg)}</strong> ({scores.length}{' '}
-              unique {scores.length === 1 ? 'dataset' : 'datasets'} scored)
+              Mean V-measure <strong className="ml-1 text-slate-100">{percent(avg)}</strong> ({metrics.length}{' '}
+              unique {metrics.length === 1 ? 'dataset' : 'datasets'} scored)
             </span>
           </div>
-          <Grid
-            headers={['Dataset', 'Messages', 'Labeled', 'Clusters', 'H', 'C', 'V-measure', 'Stage time', '']}
-          >
-            {batch.jobs.map((job, i) => {
-              const result = batch.results[i];
-              const row = result?.row;
-              return (
-                <tr key={i}>
-                  <td>
-                    <span className="mr-2 text-xs text-muted">{job.group}</span>
-                    {job.title}
-                  </td>
-                  {row ? (
-                    <>
-                      <td>
-                        {row.messages}
-                        {row.shortfall > 0 && (
-                          <span className="block text-xs text-amber-300">{row.shortfall} short</span>
-                        )}
-                      </td>
-                      <td>{row.labeled}</td>
-                      <td>{row.clusters}</td>
-                      <td>{percent(row.homogeneity)}</td>
-                      <td>{percent(row.completeness)}</td>
-                      <td className="font-medium text-mint">{percent(row.v_measure)}</td>
-                      <td>{duration(row.stage_ms)}</td>
-                    </>
-                  ) : (
-                    <td
-                      colSpan={7}
-                      className={result?.error ? 'max-w-xs whitespace-normal text-amber-300' : 'text-muted'}
-                    >
-                      {result?.error ??
-                        (running && i === batch.results.length ? 'Running…' : running ? 'Queued' : 'Not run')}
+          {multi && metrics.length > 0 && (
+            <div className="mb-4">
+              <h3 className="mb-2 font-semibold">Stability across seeds</h3>
+              <Grid headers={['Dataset', 'Scored seeds', 'Mean V', 'Min V', 'Max V', 'Std. dev. (pp)']}>
+                {metrics.map((m) => (
+                  <tr key={m.hash}>
+                    <td>{m.name}</td>
+                    <td>
+                      {m.count} / {batch.seedCount}
                     </td>
-                  )}
-                  <td>
-                    <button
-                      className={link}
-                      disabled={busy}
-                      onClick={() => onOpen({ ...batch.plan, source: job })}
-                    >
-                      Run & inspect
-                    </button>
-                  </td>
-                </tr>
-              );
-            })}
-          </Grid>
+                    <td className="text-mint">{percent(m.mean)}</td>
+                    <td>{percent(m.min)}</td>
+                    <td>{percent(m.max)}</td>
+                    <td>{m.count > 1 ? (100 * m.sd).toFixed(2) : '—'}</td>
+                  </tr>
+                ))}
+              </Grid>
+            </div>
+          )}
+          <details key={batch.seedCount} open={!multi || undefined} className="group">
+            <summary>{multi ? 'Individual runs' : 'Run details'}</summary>
+            <Grid
+              headers={[
+                'Dataset',
+                'Messages',
+                'Labeled',
+                'Clusters',
+                'H',
+                'C',
+                'V-measure',
+                'Stage time',
+                '',
+              ]}
+            >
+              {batch.jobs.map((plan, i) => {
+                const job = plan.source;
+                const result = batch.results[i];
+                const row = result?.row;
+                return (
+                  <tr key={i}>
+                    <td>
+                      <span className="mr-2 text-xs text-muted">{job.group}</span>
+                      {job.title}
+                      {plan.scoped && <span className="ml-2 text-xs text-iris">Custom</span>}
+                      {multi && (
+                        <span className="ml-2 text-xs text-muted">seed {String(plan.config.seed)}</span>
+                      )}
+                    </td>
+                    {row ? (
+                      <>
+                        <td>
+                          {row.messages}
+                          {row.shortfall > 0 && (
+                            <span className="block text-xs text-amber-300">{row.shortfall} short</span>
+                          )}
+                        </td>
+                        <td>{row.labeled}</td>
+                        <td>{row.clusters}</td>
+                        <td>{percent(row.homogeneity)}</td>
+                        <td>{percent(row.completeness)}</td>
+                        <td className="font-medium text-mint">{percent(row.v_measure)}</td>
+                        <td>{duration(row.stage_ms)}</td>
+                      </>
+                    ) : (
+                      <td
+                        colSpan={7}
+                        className={result?.error ? 'max-w-xs whitespace-normal text-amber-300' : 'text-muted'}
+                      >
+                        {result?.error ??
+                          (running && i === batch.results.length
+                            ? 'Running…'
+                            : running
+                              ? 'Queued'
+                              : 'Not run')}
+                      </td>
+                    )}
+                    <td>
+                      <button className={link} disabled={busy} onClick={() => onOpen(plan)}>
+                        Run & inspect
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </Grid>
+          </details>
           <details className="mt-4">
             <summary>Batch settings</summary>
-            <pre className="max-h-64 overflow-auto text-xs text-muted">
-              {JSON.stringify(batch.plan.config, null, 2)}
-            </pre>
+            {batch.jobs
+              .filter((_, i) => i % batch.seedCount === 0)
+              .map((job, i) => (
+                <details key={i}>
+                  <summary>
+                    {job.source.group} · {job.source.title} · first seed {String(job.config.seed)}
+                  </summary>
+                  <pre className="max-h-64 overflow-auto text-xs text-muted">
+                    {JSON.stringify(job.config, null, 2)}
+                  </pre>
+                </details>
+              ))}
           </details>
         </>
       )}
