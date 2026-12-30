@@ -160,7 +160,18 @@ Choose **Import → Datasets → Link layer** or **Benchmarks → Link layer**. 
 
 The [capture inventory and label files](data/linklayer/README.md) include source hashes, TShark verification and instructions for both EtherCAT message units. The [Persian evaluation](docs/audit-fa/11-linklayer.md) reports full-trace results and the differences between clustering and field recovery. Run `python bench_catalog.py` to reproduce the measurements without the dashboard message limit.
 
-Run `python bench_repair.py` to compare experimental keyword selection rules with the current defaults. The [Persian study](docs/audit-fa/12-keyword-repair.md) covers field recovery, clustering, regressions and evaluation on the last 30% of each eligible trace. The experiment runs separately from the dashboard.
+### Keyword recovery in v4
+
+Open **Settings → Keyword scoring → Keyword recovery** under **Improved** and choose **Conservative**. Save settings and run the analysis again. **Rankings** shows the original field, the selected field and the evidence for the change. The posterior belongs to the original ranking. The default **Off** preserves v3 selection. **Extended** also allows shortening the winning prefix. **Expand candidate windows** and **Infer bit masks** are independent experiments that can reduce accuracy.
+
+The [conservative settings](docs/v4-conservative.json) work in both the dashboard and the CLI.
+
+```bash
+python -m rpkclust.cli run data/binaryinferno/100/bgp.txt.input --protocol bgp --config docs/v4-conservative.json --out build/v4-bgp
+python bench_v4.py
+```
+
+The [v4 evaluation in Persian](docs/audit-fa/14-v4-results.md) compares six configurations and reports regressions. The [original offline experiment](docs/audit-fa/12-keyword-repair.md) remains available through `python bench_repair.py`.
 
 ### Ground truth v3
 
