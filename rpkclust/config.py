@@ -11,7 +11,9 @@ from typing import Tuple, List, Dict, Any, Optional
 
 @dataclass
 class Config:
-    method: str = "paper"  # paper | legacy
+    """Inference profiles share the same trace selection and ground truth."""
+
+    method: str = "improved"  # improved | paper | legacy
     hex_mode: str = "unknown"  # unknown | alternate
     message_unit: str = "frame"  # frame | application
     modbus_label: str = "raw"  # raw | base
@@ -65,7 +67,7 @@ class Config:
     pair_min_ratio: float = 0.3
     struct_mode: str = "length"  # "length" or "alignment"
     # R-10: Min-max normalization of p_m, p_r, p_s across candidates
-    stage1_normalize: bool = True
+    stage1_normalize: Optional[bool] = None
     norm_range: Tuple[float, float] = (0.1, 0.95)
 
     # Stage 2 Self-constraints
@@ -87,6 +89,10 @@ class Config:
     direction_mode: str = "port"  # "port", "first_packet", "none"
     max_candidates: int = 64
 
+    def __post_init__(self) -> None:
+        if self.stage1_normalize is None:
+            self.stage1_normalize = self.method == "paper"
+
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
 
@@ -95,7 +101,7 @@ class Config:
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "Config":
-        cfg = cls()
+        cfg = cls(method=data.get("method", cls.method))
         for k, v in data.items():
             if k in cls.__dataclass_fields__:
                 # Ensure tuples if expected
@@ -107,7 +113,7 @@ class Config:
         if data.get("struct_mode") == "mafft":
             cfg.struct_mode = "length"  # Earlier exports used this name for the length proxy.
         for key, options in {
-            "method": ("paper", "legacy"), "hex_mode": ("unknown", "alternate"),
+            "method": ("improved", "paper", "legacy"), "hex_mode": ("unknown", "alternate"),
             "message_unit": ("frame", "application"), "modbus_label": ("raw", "base"),
             "dmax_mode": ("max_over_m", "m_equals_msb"),
             "direction_mode": ("port", "first_packet", "none"),
@@ -123,6 +129,8 @@ class Config:
         for n in (cfg.tlv_t_len, cfg.tlv_l_len, *cfg.tlv_t_lens, *cfg.tlv_l_lens, *cfg.fo_lengths_for_candidates):
             if type(n) is not int or not 1 <= n <= 256:
                 raise ValueError("Invalid field width")
+        if type(cfg.stage1_normalize) is not bool:
+            raise ValueError("Invalid stage1_normalize")
         return cfg
 
     @classmethod

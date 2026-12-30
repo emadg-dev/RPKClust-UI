@@ -103,6 +103,12 @@ function Ranking({ run }: { run: Run }) {
       <div className="divide-y divide-edge">
         <details>
           <summary>Stage 1 · Clustering constraints</summary>
+          {first?.method.scoring === 'size_weighted' && (
+            <p className="my-2 text-xs leading-5 text-muted">
+              Each constraint uses a cluster-size weighted mean. When P(d) is 10%, each observed
+              contribution is capped at 20%. Missing evidence is omitted.
+            </p>
+          )}
           <Grid headers={['Rank', 'Field', 'Groups', 'P(m)', 'P(r)', 'P(s)', 'P(d)', 'P(f)']}>
             {first?.rows.map((r) => (
               <tr key={r.rank}>

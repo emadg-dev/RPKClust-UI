@@ -17,7 +17,7 @@ const limits: Record<string, [string, number, number, number]> = {
 };
 
 const modes: Record<string, [string, Record<string, string>]> = {
-  method: ['Inference', { paper: 'Audit v2', legacy: 'Historical rules' }],
+  method: ['Inference', { improved: 'Improved', paper: 'Audit v2', legacy: 'Historical rules' }],
   hex_mode: ['Plain hex', { unknown: 'Unknown direction', alternate: 'Synthetic pairs' }],
   message_unit: ['DNP3 / Modbus unit', { frame: 'Frame', application: 'Application message' }],
   modbus_label: ['Modbus labels', { raw: 'Raw function', base: 'Base function' }],
@@ -37,6 +37,7 @@ function validate(data: Config, defaults: Config): Config {
   if (!data || Array.isArray(data) || typeof data !== 'object') throw Error('Expected a settings object.');
   // Earlier exports included inactive settings that had no effect on inference.
   const next = { ...defaults };
+  if (data.method === 'paper') next.stage1_normalize = true;
   for (const [k, v] of Object.entries(data)) {
     if (
       [
@@ -111,7 +112,13 @@ export function Settings({
   const [advanced, setAdvanced] = useState(false);
   const [json, setJson] = useState('');
   const [error, setError] = useState('');
-  const update = (key: string, value: Config[string]) => setValues({ ...values, [key]: value });
+  function update(key: string, value: Config[string]) {
+    const next = { ...values, [key]: value };
+    if (key === 'method') {
+      next.stage1_normalize = value === 'paper';
+    }
+    setValues(next);
+  }
   function reset(next: Config) {
     setValues(next);
     setAdvanced(false);

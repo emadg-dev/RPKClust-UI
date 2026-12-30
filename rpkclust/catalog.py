@@ -1,7 +1,7 @@
 """
 Datasets and Sources catalog for RPKClust.
 Organizes datasets from NetPlier benchmark, Real ICS Traffic, and BinaryInferno sources,
-covering 9 supported protocols (Modbus, DNP3, DHCP, TFTP, NTP, SMB, SMB2, BGP, MAVLink).
+plus industrial test captures from ITI, including HART-IP.
 """
 
 from __future__ import annotations
@@ -178,6 +178,48 @@ SOURCES = {
                 "description": "Real SMBv2 multi-credit protocol commands including Create, Close, Read, Write, and Ioctl."
             }
         ]
+    },
+    "iti": {
+        "id": "iti",
+        "name": "ITI · Industrial test captures",
+        "short_name": "ITI",
+        "citation": "ITI / ICS-Security-Tools contributors · CC BY 4.0 · HART-IP filtered",
+        "url": "https://github.com/ITI/ICS-Security-Tools/tree/9b826091e7ba3fbdd5997d31e116f29e09cbbb48/pcaps",
+        "badge": "Test captures",
+        "color": "teal",
+        "description": "HART-IP exchanges and Modbus TCP protocol tests, including exception responses.",
+        "datasets": [
+            {
+                "id": "hartip",
+                "name": "HART-IP · Session and device traffic",
+                "protocol": "hartip",
+                "file": "data/iti/hart_ip.pcap",
+                "category": "Industrial instrumentation",
+                "packets": 48,
+                "header_len": 8,
+                "description": "HART-IP v1 only. Labels combine message type and message ID.",
+            },
+            {
+                "id": "modbus_part1",
+                "name": "Modbus TCP · Function tests",
+                "protocol": "modbus",
+                "file": "data/iti/modbus_test_data_part1.pcap",
+                "category": "Industrial testing",
+                "packets": 118,
+                "header_len": 8,
+                "description": "Function and exception examples with some invalid or incomplete frames.",
+            },
+            {
+                "id": "modbus_part2",
+                "name": "Modbus TCP · Function code sweep",
+                "protocol": "modbus",
+                "file": "data/iti/modbus_test_data_part2.pcap",
+                "category": "Industrial testing",
+                "packets": 350,
+                "header_len": 8,
+                "description": "High-cardinality stress test. Select 500 messages to include all 281 payloads.",
+            },
+        ],
     },
     "binaryinferno": {
         "id": "binaryinferno",

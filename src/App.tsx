@@ -21,6 +21,7 @@ import {
   api,
   dataset,
   errorText,
+  inBrowser,
   stages,
   summary,
   type Catalog,
@@ -207,7 +208,11 @@ export default function App() {
     abort.current = controller;
     setError('');
     setStopped(false);
-    setJob({ name: 'Workspace', stage: 'Loading datasets', start: Date.now() });
+    setJob({
+      name: 'Workspace',
+      stage: inBrowser ? 'Loading Python and sample datasets in this browser' : 'Loading datasets',
+      start: Date.now(),
+    });
     try {
       const data = await api<Catalog>({ cmd: 'get_sources' }, controller.signal);
       if (controller.signal.aborted) return;

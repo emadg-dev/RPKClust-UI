@@ -152,11 +152,12 @@ def measure(
 
 def experiment(path: str, proto: str, limit: int, repeats: int, memory: bool, compare: bool) -> list:
     """Never select a winner from test scores. Re-score every contrast on common original IDs."""
-    cfg = Config()
-    cases = {"audit": cfg}
-    if compare and proto != "hartip":
+    cases = {"improved": Config()}
+    if compare:
+        cfg = Config(method="paper")
         cases.update(
-            legacy=replace(cfg, method="legacy", stage1_normalize=False),
+            audit=cfg,
+            legacy=Config(method="legacy"),
             independent=replace(cfg, pair_mode="independent"),
             k3=replace(cfg, stage1_top_k=3),
             raw=replace(cfg, stage1_normalize=False),
@@ -223,7 +224,7 @@ def main() -> None:
                 args.memory,
                 args.compare,
             ):
-                row.update(dataset=name, file=Path(path).name if p == "hartip" else path)
+                row.update(dataset=name, file=Path(path).name if name.startswith("external/") else path)
                 if writer is None:
                     writer = csv.DictWriter(stream, fieldnames=list(row))
                     writer.writeheader()

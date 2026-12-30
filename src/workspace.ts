@@ -103,6 +103,7 @@ export const stages: Record<string, string> = {
 
 export const supportedFile = /\.(pcap(ng)?|cap|csv|txt|hex|input|tsv)$/i;
 export const uploadLimit = 16 * 1024 ** 2;
+export const inBrowser = import.meta.env.MODE === 'cloudflare';
 
 export function folderSource(files: File[], dli?: DliOptions): SourceMeta {
   const name = files[0]?.webkitRelativePath.split('/')[0] || 'Local folder';
@@ -167,11 +168,41 @@ export function requestFor(plan: Plan) {
   return { workspace: true, input: { ...plan.source.input, max_messages: plan.limit }, config: plan.config };
 }
 
+// Keep one warm interpreter between runs. An abort terminates only the requesting worker.
+let idle: Worker | undefined;
+
+function browserApi<T>(body: object, signal: AbortSignal, progress?: (event: StageEvent) => void): Promise<T> {
+  signal.throwIfAborted();
+  const worker = idle ?? new Worker('/runner.js');
+  idle = undefined;
+  return new Promise<T>((resolve, reject) => {
+    function stop(reason: unknown) {
+      signal.removeEventListener('abort', abort);
+      worker.terminate();
+      reject(reason);
+    }
+    const abort = () => stop(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    worker.onerror = (e) => stop(Error(e.message || 'Could not load the Python worker.'));
+    worker.onmessage = ({ data }) => {
+      if (data.stage) return progress?.(data);
+      if (data.status !== 'ok') return stop(Error(data.message || 'Analysis failed.'));
+      signal.removeEventListener('abort', abort);
+      worker.onmessage = worker.onerror = null;
+      idle?.terminate();
+      idle = worker;
+      resolve(data);
+    };
+    worker.postMessage(JSON.stringify(body));
+  });
+}
+
 export async function api<T>(
   body: object,
   signal: AbortSignal,
   progress?: (event: StageEvent) => void,
 ): Promise<T> {
+  if (inBrowser) return browserApi<T>(body, signal, progress);
   const response = await fetch('/api/run', {
     method: 'POST',
     signal,

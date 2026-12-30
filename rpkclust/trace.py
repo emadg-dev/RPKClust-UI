@@ -143,7 +143,7 @@ def _ok_sequence(slices, target_msgs, ctx, config, precomp=None):
 
 def _ok_timestamp(slices, target_msgs, ctx, config, precomp=None):
     t_start, t_end = ctx.capture_range
-    if config.method == "paper" and not all(m.time_known for m in ctx.messages):
+    if config.method != "legacy" and not all(m.time_known for m in ctx.messages):
         return [None] * len(slices), "timestamp: unknown", {}
     if t_end <= 0:
         ts_list = [m.ts for m in ctx.messages if m.ts > 0]
@@ -185,7 +185,7 @@ def _ok_sparse(slices, target_msgs, ctx, config, precomp=None):
     else:
         size_ok = True
     ratio = len(unique_vals) / (2 ** (8 * k))
-    size_ok = size_ok or config.method == "paper"
+    size_ok = size_ok or config.method != "legacy"
     ratio_ok = ratio <= config.sparse_ratio
     msg_ok = []
     for s in slices:
@@ -447,8 +447,8 @@ def _ok_length(slices, target_msgs, ctx, config, precomp=None):
     best = None  # (match_count, endian, variant, c, usable_idx)
     for endian in ("big", "little"):
         vals = [int.from_bytes(s, endian) for s in slices]
-        usable_idx = [i for i, L in enumerate(msg_lengths) if config.method == "paper" or L < max_len]
-        if len(usable_idx) < (3 if config.method == "paper" else 10):
+        usable_idx = [i for i, L in enumerate(msg_lengths) if config.method != "legacy" or L < max_len]
+        if len(usable_idx) < (3 if config.method != "legacy" else 10):
             continue
         for variant, adj in (("total_len", 0), ("remaining_len", offset)):
             cs = [(msg_lengths[i] - adj) - vals[i] for i in usable_idx]

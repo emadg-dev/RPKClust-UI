@@ -265,7 +265,10 @@ def _process_request(data: dict) -> dict:
         # JS serializes integral floats as ints. Keep the same fingerprint as
         # the Python defaults for semantically identical configurations.
         defaults = Config().to_dict()
-        options = {k: v for k, v in options.items() if k in defaults and v != defaults[k]}
+        options = {
+            k: v for k, v in options.items()
+            if k in defaults and (k == "stage1_normalize" or v != defaults[k])
+        }
     config = Config.from_dict(options)
 
     if cmd == "dli_preset":

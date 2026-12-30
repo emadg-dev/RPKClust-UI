@@ -64,9 +64,28 @@ def test_sample_sizes_shortfalls_and_parity() -> None:
     assert trace.audit["labels"][733]["reason"] == "missing_type"
 
 
+@pytest.mark.parametrize(
+    "name, expected, offset, width",
+    [
+        ("hartip", (48, 48, 23), 1, 2),
+        ("modbus_part1", (50, 46, 16), 7, 1),
+        ("modbus_part2", (281, 281, 140), 7, 1),
+    ],
+)
+def test_industrial_test_captures(name: str, expected: tuple[int, int, int], offset: int, width: int) -> None:
+    trace, meta = dataset("iti", name, 500)
+    assert (meta["consumed"], meta["evaluated"], len(trace.pairs)) == expected
+    assert (meta["true_keyword"]["offset"], meta["true_keyword"]["length"]) == (offset, width)
+    assert all(m.label == m.data[offset : offset + width].hex() for m in trace.messages if m.label)
+    result = process_request(dict(cmd="benchmark_all", source_id="iti", dataset_id=name, max_messages=500))
+    (row,) = result["benchmarks"]
+    assert row["trace_id"] == meta["trace_id"] and row["duplicate_of"] is None
+    assert row["v_measure"] is not None
+
+
 def test_samples_and_canonical_data() -> None:
     files = [d for s in get_catalog().values() for d in s["datasets"] if d["file"].endswith(".pcap")]
-    assert len(files) == 14 and len({d["sha256"] for d in files}) == 9
+    assert len(files) == 17 and len({d["sha256"] for d in files}) == 12
     assert sum(bool(d["duplicate_of"]) for d in files) == 5
     assert next(d["packets"] for d in files if d["file"] == "data/icsreal/modbus.pcap") == 39971
     for p, off in (("smb", 4), ("smb2", 12)):

@@ -28,7 +28,7 @@ class LengthDetector:
         for endian in ("big", "little"):
             vals = [int.from_bytes(s, endian) for s in slices]
             usable = [(L, v) for L, v in zip(msg_lengths, vals) if L < MAX_LEN]
-            if ctx.config.method == "paper":
+            if ctx.config.method != "legacy":
                 usable = list(zip(msg_lengths, vals))
             if len(usable) < (10 if ctx.config.method == "legacy" else 3):
                 continue

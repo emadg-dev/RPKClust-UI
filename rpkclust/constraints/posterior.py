@@ -3,12 +3,12 @@ Closed-form probabilistic factor graph marginalization for Stage 1 and Stage 2.
 """
 
 import math
-from typing import Dict, List, Tuple, Optional
+from typing import Hashable, Mapping, Tuple, Optional
 
 def compute_star_posterior(
-    p_obs: Dict[str, float],
-    p_arrow: Dict[str, float],
-    p_back: Dict[str, float],
+    p_obs: Mapping[Hashable, float],
+    p_arrow: Mapping[Hashable, float],
+    p_back: Mapping[Hashable, float],
     prob_clip: Optional[Tuple[float, float]] = None
 ) -> float:
     """

@@ -4,6 +4,7 @@ import {
   csv,
   dataset,
   duration,
+  inBrowser,
   percent,
   type Catalog,
   type Plan,
@@ -159,8 +160,10 @@ export function Benchmarks({
       )}
       {collection === 'local' && !catalog.catalog.local?.dli && (
         <p className="mb-4 text-xs text-muted">
-          Each of the {jobs.length} eligible files will be sent to this server for analysis. Only select a
-          protocol if it applies to the whole folder.
+          {inBrowser
+            ? `This browser will analyze ${jobs.length} eligible files locally.`
+            : `Each of the ${jobs.length} eligible files will be sent to this server for analysis.`}{' '}
+          Only select a protocol if it applies to the whole folder.
         </p>
       )}
       {!batch ? (

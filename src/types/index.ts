@@ -184,6 +184,7 @@ export interface Stage1Row {
 export interface Stage1Direction {
   top_k: number;
   method: {
+    scoring?: 'size_weighted' | 'per_cluster' | 'legacy';
     pair_ranking?: { c2s: number[]; s2c: number[]; prior: number; posterior: number; rank: number }[];
   };
   rows: Stage1Row[];

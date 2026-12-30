@@ -18,7 +18,12 @@ def test_new_config_defaults():
     # R-08
     assert cfg.tlv_auto_params is True
     # R-10
-    assert cfg.stage1_normalize is True
+    assert cfg.method == "improved"
+    assert cfg.stage1_normalize is False
+    assert cfg.pair_mode == "joint"
+    audit = Config.from_dict({"method": "paper"})
+    assert audit.stage1_normalize is True and audit.pair_mode == "joint"
+    assert Config.from_dict({"method": "paper", "stage1_normalize": False}).stage1_normalize is False
     # R-12
     assert cfg.prob_clip is None
     # R-14

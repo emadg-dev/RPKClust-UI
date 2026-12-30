@@ -51,9 +51,10 @@ The dashboard opens one Modbus sample and lets you explore messages, pairs, cand
 │   ├── cli.py                  # CLI commands
 │   └── api_runner.py           # JSON stdin/stdout API for frontend
 ├── tests/                      # Pytest test suite
-├── data/                       # Bundled datasets (3 sources)
+├── data/                       # Bundled datasets (4 sources)
 │   ├── netplier/              #   7 NetPlier benchmark PCAPs
 │   ├── icsreal/               #   7 ICS Real PCAPs
+│   ├── iti/                   #   HART-IP and two Modbus TCP test PCAPs
 │   └── binaryinferno/         #   24 hex traces across three sizes
 ├── docs/
 │   ├── V2-DECISIONS.md         # Historical decisions
@@ -114,6 +115,20 @@ Use **Import** for PCAP, PCAPNG, hex text or CSV files up to 16 MiB. For CSV sup
 
 **Pipeline** streams each step's status, time and output, including separate rankings for each direction. Select a step to pin its results during a run. **Rules** compares dataset-wide detector hits with per-message diagnostic checks. Filter by message IDs such as `0, 3, 6-9`, inspect overlapping fields or export counts to CSV. The aligned byte map extends through the last fired field or inferred keyword.
 
+### Cloudflare Pages
+
+The [hosted dashboard](https://rpkclust.pages.dev/) runs the Python pipeline in a dedicated browser worker using Pyodide and NumPy. Captures selected by a visitor stay in that tab. The first visit downloads the runtime and sample catalog. Large jobs depend on the device's memory and CPU. The normal Vite build still uses the Python endpoint.
+
+Build from the repository root with Node, Python and Git installed. The Pages build downloads the NumPy wheel matching the pinned Pyodide version and verifies its checksum. It packages the tracked Python modules, DLI catalog and built-in sample files. These assets are public. Keep personal captures outside the built-in catalog.
+
+```powershell
+npm ci --legacy-peer-deps
+npm run build:cloudflare
+wrangler pages deploy dist-cloudflare --project-name rpkclust --branch v2
+```
+
+Only the last command publishes to the production Pages project. Upload only `dist-cloudflare`. The hosting build has no server-side `/api/run` endpoint.
+
 ### DLI Packet Builder
 
 Open **Import → DLI**, select the preset and frame variant used for generation, then choose the downloaded `.bin` or a complete packet result JSON. **Add preset** accepts pasted or uploaded protocol 1.0, project 1 and Standards Library 2.0 JSON. Custom definitions stay in this browser. Check the suggested reference field or skip evaluation.
@@ -126,18 +141,26 @@ python -m rpkclust.cli run tests/fixtures/aurora.bin --dli-preset tests/fixtures
 
 The [DLI import guide in Persian](docs/dli-import-fa.md) covers the 24 presets, 56 frame layouts, folder benchmarks, bit lengths and evaluation limits.
 
+### Comparing inference methods
+
+New analyses default to **Improved**. In Settings → Inference choose **Audit v2** (`method=paper`) to reproduce the previous cluster-level scoring, or **Historical rules** (`method=legacy`) to include the earlier detectors. Changing the method resets Stage 1 normalization to that method's default. Saved settings with an explicit normalization value keep that value.
+
+**Improved** combines the available cluster observations of each constraint into a single size-weighted mean. A failed dimension check limits each contribution to 0.20. Min–max normalization is off by default. Joint request/response field selection, message preparation and labels follow the audit implementation. The [experiment report in Persian](docs/audit-fa/05-stage1-reversions.md) includes per-file regressions, keyword accuracy and the ablation results.
+
+The new [ITI collection](data/iti/README.md) contains a filtered HART-IP capture and two Modbus TCP test captures from [ITI / ICS-Security-Tools contributors](https://github.com/ITI/ICS-Security-Tools) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). It is available in both Import and Benchmarks.
+
 ### Audit v2
 
 The [implementation report in Persian](docs/audit-fa/04-implementation.md) documents the measurement protocol and the remaining Figure 1 mismatch. Plain hex defaults to unknown direction. Set `hex_mode` to `alternate` for synthetic examples. Select `message_unit=application` for DNP3 transport reassembly or multi-unit Modbus frames. The dashboard exposes both choices in Settings.
 
 ```bash
-python bench_table.py audit_v2 --repeats 2
+python bench_table.py improved --repeats 2
 python bench_table.py control_v2 16 --dataset netplier/modbus --dataset binaryinferno/bgp_100 --dataset netplier/dnp3 --compare --repeats 3 --memory
 python bench_factors.py
 python -m rpkclust.cli run data/netplier/dnp3_100.pcap --protocol dnp3 --limit 100 --out out
 ```
 
-The benchmark writes `bench_<label>.csv`. It counts each file digest once and uses the BinaryInferno file size unless an explicit limit is supplied. The CLI writes source coordinates, label provenance and the sample digest to `manifest.json`. Scores exclude missing labels. A missing prediction stays in the denominator as unclassified.
+The benchmark writes `bench_<label>.csv`. Its default row uses Improved. Add `--compare` for Audit v2, historical rules and audit controls. It counts each file digest once and uses the BinaryInferno file size unless an explicit limit is supplied. The CLI writes source coordinates, label provenance and the sample digest to `manifest.json`. Scores exclude missing labels. A missing prediction stays in the denominator as unclassified.
 
 ### API Mode
 

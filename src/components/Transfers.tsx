@@ -18,6 +18,7 @@ import {
   dataset,
   download,
   folderSource,
+  inBrowser,
   supportedFile,
   uploadSource,
   groups,
@@ -164,7 +165,8 @@ export function ImportDialog({
             )}
           </div>
           <p className="mt-2 text-xs leading-5 text-muted">
-            Folders stay available in this tab until reload. Only files you run are sent to the server.
+            Folders stay available in this tab until reload.{' '}
+            {inBrowser ? 'Files are analyzed in this browser.' : 'Only files you run are sent to the server.'}
           </p>
         </div>
       )}
@@ -324,7 +326,9 @@ export function ImportDialog({
           <p className="text-xs leading-5 text-muted">
             {protocol
               ? 'Rules apply protocol cleaning and estimate labels from bytes. Use only with a matching protocol.'
-              : 'Data is sent to the Python runner on this server for analysis.'}
+              : inBrowser
+                ? 'Python runs in this browser. Your input stays on this device.'
+                : 'Data is sent to the Python runner on this server for analysis.'}
           </p>
           <button
             className={`${primary} w-full`}

@@ -29,7 +29,7 @@ class AddressDetector:
             return None
 
         # Check swap condition across all pairs
-        if ctx.config.method == "paper" and {i for p in ctx.pairs for i in (p.req_id, p.resp_id)} != set(msg_by_id):
+        if ctx.config.method != "legacy" and {i for p in ctx.pairs for i in (p.req_id, p.resp_id)} != set(msg_by_id):
             return None
         swaps_valid = True
         req_vals_1 = []

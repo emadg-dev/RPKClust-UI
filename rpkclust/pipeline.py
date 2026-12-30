@@ -135,7 +135,7 @@ def run_pipeline(
 
     def select(direction: str) -> Optional[KeywordResult]:
         nonlocal pair_ranking
-        if direction == "c2s" and "s2c" in stage1_results and config.method == "paper":
+        if direction == "c2s" and "s2c" in stage1_results and config.method != "legacy":
             shared["joint"], pair_ranking = rank_pairs(messages, stage1_results, candidates, config)
         if direction in shared.get("joint", {}):
             return shared["joint"][direction]

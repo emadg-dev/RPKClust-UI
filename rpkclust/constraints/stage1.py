@@ -311,6 +311,7 @@ def _legacy_stage1(
         ranking=scored,
         top_k=top_k,
         details={
+            "scoring": "legacy",
             "total_evaluated": len(scored),
             "direction": direction,
             "raw": {r["candidate"].key(): (r["raw_m"], r["raw_r"], r["raw_s"]) for r in raw_candidates_data},
@@ -418,7 +419,7 @@ def evaluate_stage1(
     *,
     posterior_fn: Callable = compute_star_posterior,
 ) -> Stage1Result:
-    """Keep cluster-level M, R, S observations and one D factor per candidate."""
+    """Score the selected pool with the aggregate or audit model."""
     if config.method == "legacy":
         return _legacy_stage1(messages, candidates, boundary_b, config, pairs, direction)
     rows = [m for m in messages if direction == "both" or m.direction == direction]
@@ -486,12 +487,15 @@ def evaluate_stage1(
     if use_pairs:
         limits[1] = r_min, r_max
 
-    def normalize(v: float, col: int) -> float:
-        if not config.stage1_normalize:
-            return v
-        lo, hi = limits[col]
-        low, high = config.norm_range
-        return low + (v - lo) * (high - low) / (hi - lo) if hi > lo else 0.5
+    aggregate = config.method == "improved"
+
+    def evidence(v: float, col: int, dimension: float) -> float:
+        if config.stage1_normalize:
+            lo, hi = limits[col]
+            low, high = config.norm_range
+            v = low + (v - lo) * (high - low) / (hi - lo) if hi > lo else 0.5
+        # A failed dimension check limits each observation before averaging.
+        return min(v, 0.20) if aggregate and dimension == 0.1 else v
 
     ranked, raw, paired_priors = [], {}, []
     for cand in candidates:
@@ -501,10 +505,16 @@ def evaluate_stage1(
         raw[cand.key()] = tuple(_average(x, groups) for x in (ms, rs, ss))
         for col, measures in enumerate((ms, rs, ss)):
             normalized = {
-                k: normalize(v, col) for k, v in measures.items() if v is not None and k is not None
+                k: evidence(v, col, dim) for k, v in measures.items() if v is not None and k is not None
             }
             priors.append(_average(normalized, groups))
             if col == 1:
+                continue
+            if aggregate:
+                # One factor per constraint prevents large numbers of tiny clusters
+                # from multiplying evidence. Missing observations contribute no factor.
+                if normalized:
+                    obs[col], fwd[col], back[col] = priors[-1], 0.8 if col == 0 else 0.9, 0.8
                 continue
             for k, v in normalized.items():
                 key = (col, k)
@@ -515,15 +525,20 @@ def evaluate_stage1(
                 )
         if use_pairs:
             # Only R changes with the opposite field. Keep one posterior per field pair.
-            remote_keys = {k: (1, k) for k in groups if k is not None}
-            for k, key in remote_keys.items():
-                fwd[key], back[key] = 0.9, 0.6 + 0.2 * len(groups[k]) / len(rows)
+            if aggregate:
+                fwd[1], back[1] = 0.9, 0.8
+            else:
+                for k in groups:
+                    if k is not None:
+                        fwd[1, k], back[1, k] = 0.9, 0.6 + 0.2 * len(groups[k]) / len(rows)
             scores = []
             for other in values:
                 remote = _coupling(groups, partners, other)
-                r_obs = {
-                    key: normalize(remote[k], 1) for k, key in remote_keys.items() if remote[k] is not None
-                }
+                known = {k: evidence(v, 1, dim) for k, v in remote.items() if k is not None and v is not None}
+                if aggregate:
+                    r_obs = {1: _average(known, groups)} if known else {}
+                else:
+                    r_obs = {(1, k): v for k, v in known.items()}
                 scores.append(posterior_fn({**obs, **r_obs}, fwd, back, config.prob_clip))
             paired_priors.append(scores)
             pf = scores[partner]
@@ -537,6 +552,7 @@ def evaluate_stage1(
         ranked,
         [r.candidate for r in ranked[: config.stage1_top_k]],
         {
+            "scoring": "size_weighted" if aggregate else "per_cluster",
             "raw": raw,
             "observations": summaries,
             "coupling": coupling,

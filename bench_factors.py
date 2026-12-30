@@ -18,7 +18,7 @@ from rpkclust.pipeline import run_pipeline
 
 def controls(path: str, protocol: str) -> Iterator[dict]:
     """Freeze input, pairing and truth. Change one decision at a time."""
-    cfg = Config()
+    cfg = Config(method="paper")
     trace, meta = prepare_file(path, protocol, cfg, 16)
     rows = trace.messages
     base = run_pipeline(trace, cfg, capture=True)

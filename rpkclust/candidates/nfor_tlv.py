@@ -126,7 +126,7 @@ def generate_nfor_candidates(
                     best_coverage = coverage
                     detected_tlvs_by_msg = temp_parsed
 
-    if not best_config or ((config.tlv_auto_params or config.method == "paper") and best_coverage < config.tlv_min_coverage):
+    if not best_config or ((config.tlv_auto_params or config.method != "legacy") and best_coverage < config.tlv_min_coverage):
         return [], {"best_config": None, "coverage": best_coverage}
 
     t_len, l_len, endian = best_config
@@ -161,7 +161,7 @@ def generate_nfor_candidates(
                     kind="tlv",
                     direction=direction,
                     tlv_type=t_tag,
-                    occurrences=occurrences[t_tag] if config.method == "paper" else None,
+                    occurrences=occurrences[t_tag] if config.method != "legacy" else None,
                     endian=endian,
                     t_len=t_len,
                     l_len=l_len,
